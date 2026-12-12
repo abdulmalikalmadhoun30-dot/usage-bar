@@ -318,3 +318,33 @@ test('the backdrop behind the window follows Clawd\'s mood', async ($, on) => {
   await bar.unmount()
   await ui.unmount()
 })
+
+test('a right-click on the bar lists every reaction and how to get it, and a left-click still pokes Clawd', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const shows = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+
+  expect(await shows(/reactions/)).toBe(false)
+  for (const sheet of ['over-rings', 'over-clawd']) {
+    await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: sheet })
+    for (const name of ['Happy', 'Trick', 'Power-up', 'Working', 'Waiting', 'Taking notes', 'Asleep', 'Celebrating']) {
+      expect(await shows(new RegExp(`^${name}$`))).toBe(true)
+    }
+    expect(await shows(/Send "w"/)).toBe(true)
+    await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: sheet })
+    expect(await shows(/reactions/)).toBe(false)
+  }
+
+  await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: 'over-rings' })
+  await ui.press({ key: 'close-guide' })
+  expect(await shows(/reactions/)).toBe(false)
+
+  await ui.pointer({ type: 'down', button: 'left', x: 1, y: 0, in: 'over-clawd' })
+  expect((await ui.find({ type: 'Button', key: 'clawd' }))?.props.label).toBe('Clawd, doing a trick')
+  await clock.advance(2_500)
+  await ui.pointer({ type: 'down', button: 'left', x: 1, y: 0, in: 'over-rings' })
+  expect((await ui.find({ type: 'Button', key: 'clawd' }))?.props.label).toBe('Clawd, happy')
+  await ui.unmount()
+})

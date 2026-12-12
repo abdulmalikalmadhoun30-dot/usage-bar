@@ -8,6 +8,9 @@ const now = atom({ plugin: 'usage-bar', key: 'now' } as const, 0)
 const isRewriting = atom({ plugin: 'usage-bar', key: 'isRewriting' } as const, false)
 const clawdPress = atom({ plugin: 'usage-bar', key: 'clawdPress' } as const, { count: 0, isActive: false })
 
+/** Whether the list of Clawd's reactions is open over the bar. */
+const guideOpen = atom({ plugin: 'usage-bar', key: 'guideOpen' } as const, false)
+
 const clawdWaiting = atom({ plugin: 'usage-bar', key: 'clawdWaiting' } as const, false)
 
 /** A tool running longer than this (a render, a build, a long command) has Clawd sit back and wait. */
@@ -610,6 +613,18 @@ const POWER_MS = 4_500
 const trickMs = (count: number) =>
   (count - 1) % ALL_TRICKS.length === ALL_TRICKS.length - 1 ? POWER_MS : CLAWD_TRICK_MS
 
+/** Every reaction, and how to get it: what a right-click on the bar lists. */
+const REACTIONS = [
+  { name: 'Happy', how: 'Just leave him be', art: CLAWD_IDLE },
+  { name: 'Trick', how: 'Click him (he knows 3)', art: CLAWD_TRICKS[1]! },
+  { name: 'Power-up', how: 'Every 4th click, or press Master prompt', art: CLAWD_POWER },
+  { name: 'Working', how: 'Send Claude a task', art: CLAWD_WORKING },
+  { name: 'Waiting', how: 'A step takes over 2 seconds', art: CLAWD_WAITING },
+  { name: 'Taking notes', how: 'Type in the prompt box', art: CLAWD_WRITING },
+  { name: 'Asleep', how: 'Send "sleep" or "gn", or be away 3 minutes', art: CLAWD_ASLEEP },
+  { name: 'Celebrating', how: 'Send "w"', art: CLAWD_W },
+] as const
+
 /** Backdrops: a full-window place behind the app for each of Clawd's moods, with a tiny Clawd in it. Built once, here. */
 let seed = 7
 const rnd = () => ((seed = (seed * 16807) % 2147483647), seed / 2147483647)
@@ -940,6 +955,17 @@ async function noteTyping($: EngineInterface) {
   $.clock.after(WRITING_FOR_MS, () => void check())
 }
 
+/** You clicked Clawd: he plays his next trick. */
+async function pokeClawd($: EngineInterface) {
+  const count = (await read($, clawdPress)).count + 1
+  await update($, clawdPress, () => ({ count, isActive: true }))
+  $.clock.after(trickMs(count), async () => {
+    if ((await read($, clawdPress)).count === count) {
+      await update($, clawdPress, () => ({ count, isActive: false }))
+    }
+  })
+}
+
 /** Clawd's mood, for the backdrop: the same order the bar picks his drawing in. */
 async function backdropMood($: EngineInterface): Promise<Mood> {
   const press = await read($, clawdPress)
@@ -1043,6 +1069,16 @@ export const register: Register = on => {
   on('ui.press', async ($, e, next) => {
     await stampActivity($)
     if (await read($, clawdNap)) await update($, clawdNap, () => false)
+    return next(e)
+  })
+  // the clear sheets over the bar: a right-click opens the list of reactions, a click on Clawd still pokes him
+  on('ui.message', async ($, e, next) => {
+    if (e.data === 'menu') await update($, guideOpen, isOpen => !isOpen)
+    if (e.data === 'press' && e.element === 'over-clawd') {
+      await stampActivity($)
+      if (await read($, clawdNap)) await update($, clawdNap, () => false)
+      await pokeClawd($)
+    }
     return next(e)
   })
   on('turn.start', async ($, e, next) => {
@@ -1173,18 +1209,8 @@ export const register: Register = on => {
               ? 'asleep'
               : 'happy'
 
-    const pokeClawd = async () => {
-      const count = (await read($, clawdPress)).count + 1
-      await update($, clawdPress, () => ({ count, isActive: true }))
-      $.clock.after(trickMs(count), async () => {
-        if ((await read($, clawdPress)).count === count) {
-          await update($, clawdPress, () => ({ count, isActive: false }))
-        }
-      })
-    }
-
     const clawd = (
-      <Button key="clawd" plain label={`Clawd, ${mood}`} onPress={pokeClawd}>
+      <Button key="clawd" plain label={`Clawd, ${mood}`} onPress={() => pokeClawd($)}>
         {e.surface === 'terminal' || !('Svg' in ui) ? (
           <Text color={CLAWD}>{isCelebrating ? '\\▐▛█▜▌/ W!' : isPowered ? '▐▛█▜▌ ⚡' : trick ? '\\▐▛█▜▌/' : isNapping ? '▐▛█▜▌ zZ' : isWriting ? '▐▛█▜▌ ✎' : isWaiting ? '▐▛█▜▌ ⧗' : isWorking ? '▐▛█▜▌ ✻' : isAsleep ? '▐▛█▜▌ zZ' : '▐▛█▜▌'}</Text>
         ) : (
@@ -1208,22 +1234,72 @@ export const register: Register = on => {
       </Button>
     )
 
+    const cache = (
+      <Text color={isWarm ? 'warning' : 'inactive'}>
+        {isWarm ? `Cache warm · ${minutes}m left` : 'Cache cold'}
+      </Text>
+    )
+    const master = (
+      <Button
+        key="master"
+        label={busy ? 'Rewriting…' : 'Master prompt'}
+        hotkey="m"
+        variant="primary"
+        onPress={masterPrompt}
+      />
+    )
+    const rings = [ring('ctx', 'Context', s.context), ring('5h', '5h', s.fiveHour), ring('7d', '7d', s.sevenDay)]
+
+    if (e.surface !== 'desktop') {
+      return (
+        <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
+          {rings}
+          {cache}
+          {clawd}
+          {master}
+        </Box>
+      )
+    }
+
+    const { Client, Svg } = $.ui.resolve(e)
+    const isGuideOpen = await read($, guideOpen)
     return (
-      <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
-        {ring('ctx', 'Context', s.context)}
-        {ring('5h', '5h', s.fiveHour)}
-        {ring('7d', '7d', s.sevenDay)}
-        <Text color={isWarm ? 'warning' : 'inactive'}>
-          {isWarm ? `Cache warm · ${minutes}m left` : 'Cache cold'}
-        </Text>
-        {clawd}
-        <Button
-          key="master"
-          label={busy ? 'Rewriting…' : 'Master prompt'}
-          hotkey="m"
-          variant="primary"
-          onPress={masterPrompt}
-        />
+      <Box flexDirection="column" gap={1}>
+        {isGuideOpen && (
+          <Box key="guide" flexDirection="column" gap={1}>
+            <Box flexDirection="row" alignItems="center" justifyContent="space-between">
+              <Text bold>Clawd's reactions</Text>
+              <Button key="close-guide" label="Close" onPress={() => update($, guideOpen, () => false)} />
+            </Box>
+            <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
+              {REACTIONS.map(({ name, how, art }) => (
+                <Box key={`reaction-${name}`} flexDirection="row" alignItems="center" gap={1} width={44}>
+                  <Svg source={art} alt={`Clawd: ${name}`} width={72} height={29} />
+                  <Box flexDirection="column" flexShrink={1}>
+                    <Text bold>{name}</Text>
+                    <Text dimColor>{how}</Text>
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+          </Box>
+        )}
+        <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
+          <Box position="relative" flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
+            {rings}
+            {cache}
+            <Box position="absolute" top={0} left={0} right={0} bottom={0}>
+              <Client key="over-rings" module="./right-click.tsx" props={null} width="100%" height="100%" />
+            </Box>
+          </Box>
+          <Box position="relative">
+            {clawd}
+            <Box position="absolute" top={0} left={0} right={0} bottom={0}>
+              <Client key="over-clawd" module="./right-click.tsx" props={null} width="100%" height="100%" />
+            </Box>
+          </Box>
+          {master}
+        </Box>
       </Box>
     )
   })

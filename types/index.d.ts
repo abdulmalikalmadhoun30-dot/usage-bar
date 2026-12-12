@@ -17,6 +17,8 @@ declare module 'claude-code' {
       isRewriting: boolean
       /** Presses on Clawd so far, and whether his trick is still playing. */
       clawdPress: { count: number; isActive: boolean }
+      /** Whether the list of Clawd's reactions is open. */
+      guideOpen: boolean
       /** Whether a tool has run long enough that Clawd sits back and waits. */
       clawdWaiting: boolean
       /** When you last did something, in $.clock.now() ms; 0 before the first. */

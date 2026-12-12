@@ -21,6 +21,8 @@ A mod for Claude Code that puts a small bar above the prompt: how much you have 
 | You are away for 3 minutes, or you send "sleep" or "gn" | falls asleep |
 | You send "w" | celebrates with confetti |
 
+In the desktop app, right-click the bar to see all of his reactions and how to get each one. Right-click again, or press Close, to put the list away.
+
 He also powers up while Master prompt is rewriting your draft. Words like "sleep" and "w" are still sent to Claude as normal messages.
 
 ## Backdrops
