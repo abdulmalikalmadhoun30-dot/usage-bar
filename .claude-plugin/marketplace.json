@@ -1,0 +1,12 @@
+{
+  "name": "usage-bar",
+  "owner": {
+    "name": "abdulmalikalmadhoun30-dot"
+  },
+  "plugins": [
+    {
+      "name": "usage-bar",
+      "source": "./"
+    }
+  ]
+}

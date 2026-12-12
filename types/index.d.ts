@@ -1,0 +1,36 @@
+export type Snapshot = {
+  /** Context window fill, 0 to 100; null before the first response. */
+  context: number | null
+  /** Percent used of the 5-hour window; null with no reading. */
+  fiveHour: number | null
+  /** Percent used of the 7-day window; null with no reading. */
+  sevenDay: number | null
+  /** When the prompt cache expires, in $.clock.now() ms; null when nothing is cached. */
+  cacheExpiresAt: number | null
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'usage-bar': {
+      snapshot: Snapshot | null
+      now: number
+      isRewriting: boolean
+      /** Presses on Clawd so far, and whether his trick is still playing. */
+      clawdPress: { count: number; isActive: boolean }
+      /** Whether a tool has run long enough that Clawd sits back and waits. */
+      clawdWaiting: boolean
+      /** When you last did something, in $.clock.now() ms; 0 before the first. */
+      lastActive: number
+      /** W celebrations so far, and whether one is playing. */
+      clawdW: { count: number; isActive: boolean }
+      /** Whether you are typing in the prompt box right now. */
+      clawdWriting: boolean
+      /** Whether you told Clawd to sleep; typing, sending or pressing wakes him. */
+      clawdNap: boolean
+      /** Whether Claude's main turn is running, for the backdrop. */
+      turnRunning: boolean
+      /** Counts the backdrop fades that ended with another mood waiting. */
+      fadeEnds: number
+    }
+  }
+}

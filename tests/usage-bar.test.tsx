@@ -1,0 +1,320 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { On, SessionUsage } from 'claude-code'
+
+const BAND = {
+  plugin: 'usage-bar',
+  component: 'AbovePrompt',
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: false,
+    maxRows: 10,
+    bodyColumns: 100,
+    scroll: { offset: 0, bodyRows: 10 },
+    view: {},
+  },
+} as const
+
+const SURFACES = ['terminal', 'desktop'] as const
+const T0 = 1_000_000
+
+function usage(over: Partial<SessionUsage> = {}): SessionUsage {
+  return {
+    startedAt: 0,
+    context: { tokens: 84_000, window: 200_000, percent: 42 },
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 63.5 },
+      { kind: 'seven_day', percentUsed: 12 },
+    ],
+    promptCache: { isWarm: true, expiresAt: T0 + 37 * 60_000, ttl: '1h' },
+    ...over,
+  }
+}
+
+function engine(on: On, u: SessionUsage) {
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.usage', () => ({ value: u }))
+}
+
+test('the bar shows context, 5h, 7d rings and a warm cache, on both surfaces', async ($, on) => {
+  mock.clock(on, { now: T0 })
+  engine(on, usage())
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect((await ui.find({ type: 'Text', text: /Context 42%/ }))?.text).toBe('Context 42%')
+    expect((await ui.find({ type: 'Text', text: /^5h/ }))?.text).toBe('5h 64%')
+    expect((await ui.find({ type: 'Text', text: /^7d/ }))?.text).toBe('7d 12%')
+    expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache warm · 37m left')
+    expect(await ui.find({ type: 'Button', key: 'master' })).toBeTruthy()
+    await ui.unmount()
+  }
+})
+
+test('the cache counts down and turns cold', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage({ promptCache: { isWarm: true, expiresAt: T0 + 2 * 60_000, ttl: '1h' } }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache warm · 2m left')
+
+  await clock.advance(90_000)
+  expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache warm · 1m left')
+
+  await clock.advance(60_000)
+  expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache cold')
+  await ui.unmount()
+})
+
+test('a measurement updates the rings without a model call', async ($, on) => {
+  mock.clock(on, { now: T0 })
+  engine(on, usage())
+  let modelCalls = 0
+  on('model.complete', () => {
+    modelCalls += 1
+    return { value: { isAnswered: false, reason: 'aborted' } } as never
+  })
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  await $.session.measure({
+    context: { tokens: 180_000, window: 200_000, percent: 90 },
+    rateLimits: [{ kind: 'five_hour', percentUsed: 99 }],
+    changed: ['context', 'rateLimits'],
+  } as never)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Context/ }))?.text).toBe('Context 90%')
+  expect((await ui.find({ type: 'Text', text: /^5h/ }))?.text).toBe('5h 99%')
+  expect((await ui.find({ type: 'Text', text: /^7d/ }))?.text).toBe('7d –')
+  expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache cold')
+  expect(modelCalls).toBe(0)
+  await ui.unmount()
+})
+
+test('Master prompt rewrites the draft and puts it back in the box', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  const draft = 'fix the login bug'
+  let asked = ''
+  let filled = ''
+  on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }))
+  on('model.complete', (_, e) => {
+    asked = e.prompt
+    return {
+      value: {
+        isAnswered: true,
+        text: '  Find and fix the login bug, add a regression test, and verify.  ',
+        model: 'opus',
+        usage: { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+      },
+    } as never
+  })
+  on('prompt.fill', (_, e) => {
+    filled = e.text
+    return { isFilled: true } as never
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  for (const surface of SURFACES) {
+    filled = ''
+    const ui = await $.ui.mount({ ...BAND, surface })
+    await ui.press({ key: 'master' })
+    expect((await ui.find({ type: 'Button', key: 'master' }))?.text).toBe('Rewriting…')
+    await clock.advance(0)
+    expect(asked).toContain(draft)
+    expect(filled).toBe('Find and fix the login bug, add a regression test, and verify.')
+    await ui.unmount()
+  }
+})
+
+test('Master prompt with an empty draft calls no model', async ($, on) => {
+  mock.clock(on, { now: T0 })
+  engine(on, usage())
+  let modelCalls = 0
+  let toast = ''
+  on('prompt.read', () => ({ value: { text: '   ', cursor: 0 } }))
+  on('model.complete', () => {
+    modelCalls += 1
+    return {} as never
+  })
+  on('ui.toast', (_, e) => {
+    toast = String((e as { text?: string }).text ?? '')
+    return { value: undefined } as never
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.press({ key: 'master' })
+  expect(modelCalls).toBe(0)
+  expect(toast).toMatch(/Type a draft/)
+  await ui.unmount()
+})
+
+test('Clawd is happy when idle, works at a laptop while Claude works, and does a trick when pressed', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const mood = async (ui: { find: (q: { type: string; key: string }) => Promise<{ props: Record<string, unknown> } | undefined> }) =>
+    (await ui.find({ type: 'Button', key: 'clawd' }))?.props.label
+
+  const idle = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect(await mood(idle)).toBe('Clawd, happy')
+
+  await $.ui.press({ plugin: 'usage-bar', key: 'clawd' })
+  expect(await mood(idle)).toBe('Clawd, doing a trick')
+  await clock.advance(2_500)
+  expect(await mood(idle)).toBe('Clawd, happy')
+  await idle.unmount()
+
+  const busy = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, isWorking: true } })
+  expect(await mood(busy)).toBe('Clawd, working at his laptop')
+  await busy.unmount()
+})
+
+test('Clawd waits while a long task runs, and goes back to work when it ends', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  let finish = () => {}
+  on('tool.call', () => new Promise(done => { finish = () => done({ result: {} }) }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, isWorking: true } })
+  const mood = async () => (await ui.find({ type: 'Button', key: 'clawd' }))?.props.label
+
+  const render = $.tool.call({ tool: 'Bash', command: 'render' })
+  await clock.advance(1_000)
+  expect(await mood()).toBe('Clawd, working at his laptop')
+  await clock.advance(2_000)
+  expect(await mood()).toBe('Clawd, waiting for a task to finish')
+  finish()
+  await render
+  expect(await mood()).toBe('Clawd, working at his laptop')
+  await ui.unmount()
+})
+
+test('Clawd falls asleep when you are away, and wakes when you press him', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const mood = async () => (await ui.find({ type: 'Button', key: 'clawd' }))?.props.label
+
+  await clock.advance(2 * 60_000)
+  expect(await mood()).toBe('Clawd, happy')
+  await clock.advance(90_000)
+  expect(await mood()).toBe('Clawd, asleep')
+
+  await $.ui.press({ plugin: 'usage-bar', key: 'clawd' })
+  expect(await mood()).toBe('Clawd, doing a trick')
+  await clock.advance(2_500)
+  expect(await mood()).toBe('Clawd, happy')
+  await ui.unmount()
+})
+
+test('the fourth press powers Clawd up for longer than the other tricks', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const mood = async () => (await ui.find({ type: 'Button', key: 'clawd' }))?.props.label
+
+  for (let i = 0; i < 3; i++) {
+    await $.ui.press({ plugin: 'usage-bar', key: 'clawd' })
+    await clock.advance(2_500)
+  }
+  await $.ui.press({ plugin: 'usage-bar', key: 'clawd' })
+  expect(await mood()).toBe('Clawd, powering up')
+  await clock.advance(3_000)
+  expect(await mood()).toBe('Clawd, powering up')
+  await clock.advance(2_000)
+  expect(await mood()).toBe('Clawd, happy')
+  await ui.unmount()
+})
+
+test('sending a W makes Clawd celebrate, and "w/" for "with" does not', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const mood = async () => (await ui.find({ type: 'Button', key: 'clawd' }))?.props.label
+
+  const send = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+  await send('w/ tests please')
+  expect(await mood()).toBe('Clawd, happy')
+
+  for (const w of ['W', 'w!!', 'big W', "that's a w", 'www']) {
+    await send(w)
+    expect(await mood()).toBe('Clawd, celebrating a W')
+    await clock.advance(5_000)
+    expect(await mood()).toBe('Clawd, happy')
+  }
+  await ui.unmount()
+})
+
+test('saying "sleep" puts Clawd to sleep at once, even while Claude answers, and a press wakes him', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, isWorking: true } })
+  const mood = async () => (await ui.find({ type: 'Button', key: 'clawd' }))?.props.label
+  const send = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+
+  await send('sleep')
+  expect(await mood()).toBe('Clawd, asleep')
+  await clock.advance(60_000)
+  expect(await mood()).toBe('Clawd, asleep')
+
+  await $.ui.press({ plugin: 'usage-bar', key: 'clawd' })
+  expect(await mood()).toBe('Clawd, doing a trick')
+  await clock.advance(2_500)
+  expect(await mood()).toBe('Clawd, working at his laptop')
+
+  await send('Goodnight Clawd!')
+  expect(await mood()).toBe('Clawd, asleep')
+  await send('fix the bug please')
+  expect(await mood()).toBe('Clawd, working at his laptop')
+  await ui.unmount()
+})
+
+test('the backdrop behind the window follows Clawd\'s mood', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'look' } }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({
+    plugin: 'usage-bar',
+    component: 'Backdrop',
+    surface: 'desktop',
+    props: { scene: 'clawd-mood', plugin: 'usage-bar', glass: false, overrideColorScheme: 'dark' },
+  })
+  const bar = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const scene = async () => (await ui.find({ type: 'Svg' }))?.props.alt
+  const send = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+
+  const picture = async () => String((await ui.find({ type: 'Svg' }))?.props.source)
+  expect(await scene()).toMatch(/embers/)
+  expect(await picture()).not.toContain('fade-in')
+  await send('w')
+  expect(await scene()).toMatch(/Confetti/)
+  // both places are in the picture, the new one fading in
+  expect(await picture()).toContain('fade-in')
+  // a mood that changes mid-fade waits for the fade to end
+  await clock.advance(500)
+  await $.ui.press({ plugin: 'usage-bar', key: 'clawd' })
+  expect(await scene()).toMatch(/Confetti/)
+  await clock.advance(5_000)
+  await send('gn')
+  // the party may still be fading out: the night comes in once it has
+  await clock.advance(2_000)
+  expect(await scene()).toMatch(/night sky/)
+  await $.ui.press({ plugin: 'usage-bar', key: 'clawd' })
+  await clock.advance(5_000)
+  expect(await scene()).toMatch(/embers/)
+  await bar.unmount()
+  await ui.unmount()
+})
