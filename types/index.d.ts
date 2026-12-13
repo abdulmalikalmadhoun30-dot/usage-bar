@@ -21,6 +21,8 @@ declare module 'claude-code' {
       guideOpen: boolean
       /** Whether a tool has run long enough that Clawd sits back and waits. */
       clawdWaiting: boolean
+      /** The short reaction playing, if any, and how many have played. */
+      clawdMoment: { count: number; kind: 'sad' | 'dancing' | null }
       /** When you last did something, in $.clock.now() ms; 0 before the first. */
       lastActive: number
       /** W celebrations so far, and whether one is playing. */

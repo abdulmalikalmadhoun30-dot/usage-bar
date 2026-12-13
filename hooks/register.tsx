@@ -19,6 +19,16 @@ const WAIT_AFTER_MS = 2_000
 const runningTools = new Set<number>()
 let nextToolId = 0
 
+/** A short reaction to how the work went: sad when something fails, a dance when a long task is done. */
+const clawdMoment = atom({ plugin: 'usage-bar', key: 'clawdMoment' } as const, { count: 0, kind: null })
+const MOMENT_MS = { sad: 5_000, dancing: 8_000 } as const
+/** A turn that ran at least this long is worth a dance when it is answered. */
+const LONG_TURN_MS = 60_000
+/** The main turn running now, and when it began. */
+let runningTurn: { id: string; since: number } | undefined
+/** Any ring this full has Clawd sweating while he would otherwise be happy. */
+const NEARLY_FULL = 90
+
 const lastActive = atom({ plugin: 'usage-bar', key: 'lastActive' } as const, 0)
 
 /** With nothing from you for this long, and Claude not working, Clawd falls asleep. */
@@ -607,6 +617,132 @@ const CLAWD_WRITING = svg(
     `</g>`,
 )
 
+/** Sad: something failed, so he droops under his own little raincloud, a tear running down. */
+const CLAWD_SAD = svg(
+  `<g shape-rendering="geometricPrecision">` +
+    // rain from the cloud, falling past him
+    [9.5, 11.3, 13.4, 15.5, 17.6, 19.6]
+      .map((x, i) =>
+        `<rect x="${x}" y="2.6" width="0.3" height="1.1" rx="0.15" fill="#7fb4e8" opacity="0">` +
+        anim('y', '2.6;10.8', '0.9s', `begin="${((i * 0.37) % 0.9).toFixed(2)}s" ${LOOP}`) +
+        anim('opacity', '0;0.9;0.9;0', '0.9s', `begin="${((i * 0.37) % 0.9).toFixed(2)}s" ${LOOP}`) +
+        `</rect>`,
+      )
+      .join('') +
+    // a puddle growing at his feet
+    `<ellipse cx="15" cy="11.75" rx="7" ry="0.3" fill="#7fb4e8" opacity="0.5">${anim('rx', '6.4;7.4;6.4', '1.8s')}</ellipse>` +
+    `</g>` +
+    `<g transform="translate(9.5 5)">` +
+    g(
+      move('translate', '0 0;0 0.3;0 0', '2.4s'),
+      clawd({
+        eyes:
+          rect(3, 2, 1, 1.4, CLAWD_EYE) + rect(7, 2, 1, 1.4, CLAWD_EYE) +
+          // brows tilted up in the middle
+          `<path d="M2.4 1.7 L4.2 0.8 L4.2 1.2 L2.4 2.1 Z M8.6 1.7 L6.8 0.8 L6.8 1.2 L8.6 2.1 Z" fill="${CLAWD_EYE}" shape-rendering="geometricPrecision"/>` +
+          `<rect x="3.2" y="3.3" width="0.6" height="0.8" rx="0.3" fill="#9fd0ff" shape-rendering="geometricPrecision">` +
+          anim('y', '3.2;6.2', '1.6s') + anim('opacity', '1;1;0', '1.6s') + `</rect>`,
+        // arms hanging
+        armY: 3,
+      }),
+    ) +
+    `</g>` +
+    `<g shape-rendering="geometricPrecision" fill="#8b93a3">` +
+    g(
+      move('translate', '-0.4 0;0.4 0;-0.4 0', '4s'),
+      `<circle cx="11.6" cy="1.7" r="1.2"/><circle cx="14" cy="1.4" r="1.4"/><circle cx="16.8" cy="1.3" r="1.3"/><circle cx="18.8" cy="1.8" r="1.1"/><rect x="10.6" y="1.6" width="9.2" height="1.3" rx="0.65"/>`,
+    ) +
+    `</g>`,
+)
+
+/** Dancing: a long task is done, so it is disco time: sunglasses, a mirror ball and a lit floor. */
+const DISCO = ['#ff5fa2', '#ffd24a', '#4cd6a0', '#5aa9ff', '#b07cff']
+const CLAWD_DANCING = svg(
+  `<g shape-rendering="geometricPrecision">` +
+    // coloured light sweeping from the ball
+    DISCO.slice(0, 3)
+      .map((c, i) =>
+        `<g transform="translate(25 2.4)"><path d="M0 0 L-24 ${6 + i * 3} L-21 ${9 + i * 3} Z" fill="${c}" opacity="0.22">` +
+        move('rotate', `${-8 + i * 4};${10 + i * 4};${-8 + i * 4}`, `${(1.6 + i * 0.5).toFixed(1)}s`) + `</path></g>`,
+      )
+      .join('') +
+    `</g>` +
+    // the floor, its tiles taking turns to light up
+    Array.from({ length: 10 }, (_, i) =>
+      rect(i * 3, 11, 3, 1, DISCO[i % DISCO.length]!, anim('opacity', i % 2 ? '0.9;0.3;0.9' : '0.3;0.9;0.3', '0.6s', `calcMode="discrete" ${LOOP}`)),
+    ).join('') +
+    `<g transform="translate(0 -1)">` +
+    g(
+      move('translate', '5 4;7 4;9 4;11 4;9 4;7 4;5 4', '2.4s'),
+      g(
+        move('translate', '0 0;0 -0.9;0 0', '0.3s'),
+        g(
+          move('rotate', '-7 5.5 7;7 5.5 7;-7 5.5 7', '0.6s'),
+          clawd({
+            eyes:
+              rect(2.2, 1, 2.8, 1.6, CLAWD_EYE) + rect(6, 1, 2.8, 1.6, CLAWD_EYE) + rect(5, 1.2, 1, 0.5, CLAWD_EYE) +
+              rect(2.6, 1.3, 0.8, 0.4, '#8fc2ff') + rect(6.4, 1.3, 0.8, 0.4, '#8fc2ff'),
+            // one arm up, then the other
+            armL: anim('y', '-1;3', '0.6s', `calcMode="discrete" ${LOOP}`),
+            armR: anim('y', '3;-1', '0.6s', `calcMode="discrete" ${LOOP}`),
+            legs: walkingLegs,
+          }),
+        ),
+      ),
+    ) +
+    `</g>` +
+    `<g shape-rendering="geometricPrecision">` +
+    // the mirror ball
+    `<rect x="24.9" y="0" width="0.2" height="1" fill="#cfcdc6"/><circle cx="25" cy="2.6" r="1.8" fill="#aeb6c6"/>` +
+    [[24, 1.8], [25.2, 1.4], [24.6, 2.8], [25.8, 2.4], [25.2, 3.6]]
+      .map(([x, y], i) => `<rect x="${x}" y="${y}" width="0.6" height="0.6" fill="#ffffff">${anim('opacity', '0.2;1;0.2', '0.7s', `begin="${(i * 0.14).toFixed(2)}s" ${LOOP}`)}</rect>`)
+      .join('') +
+    // notes floating up
+    ['♪', '♫']
+      .map((n, i) =>
+        `<text x="${1.5 + i * 19.5}" y="9" font-size="3.4" fill="${DISCO[i * 3]}" opacity="0">${n}` +
+        anim('y', '9;2.5', '1.5s', `begin="${i * 0.7}s" ${LOOP}`) + anim('opacity', '0;1;0', '1.5s', `begin="${i * 0.7}s" ${LOOP}`) + `</text>`,
+      )
+      .join('') +
+    `</g>`,
+)
+
+/** Sweating: a limit is nearly full, so he heats up, fanning himself while the thermometer nears the top. */
+const CLAWD_SWEATING = svg(
+  `<g transform="translate(6 4)">` +
+    g(
+      move('translate', '0 0;0.15 0;-0.15 0;0 0', '0.25s'),
+      clawd({
+        eyes:
+          // wide eyes darting to the thermometer and back
+          rect(2.6, 1, 1.6, 2, '#ffffff') + rect(6.6, 1, 1.6, 2, '#ffffff') +
+          rect(3, 1.5, 0.8, 1, CLAWD_EYE, anim('x', '3;3.4;3.4;2.6;3', '2s', `calcMode="discrete" ${LOOP}`)) +
+          rect(7, 1.5, 0.8, 1, CLAWD_EYE, anim('x', '7;7.4;7.4;6.6;7', '2s', `calcMode="discrete" ${LOOP}`)) +
+          // flushed
+          rect(1, 3, 9, 2, '#e5484d', anim('opacity', '0.15;0.6;0.15', '1.4s')),
+        armR: anim('y', '1;2;1', '0.2s'),
+      }) +
+        // a paper fan, flapping
+        `<g transform="translate(11.2 2)" shape-rendering="geometricPrecision"><g>${move('rotate', '-28;18;-28', '0.2s')}` +
+        `<path d="M0 0 L-1.5 -3.2 Q0.6 -4.4 2.6 -2.9 Z" fill="#f6f4ee"/><path d="M0 0 L-0.5 -3.5 M0 0 L0.7 -3.7 M0 0 L1.8 -3.3" stroke="#e5484d" stroke-width="0.22"/></g></g>`,
+    ) +
+    `</g>` +
+    `<g shape-rendering="geometricPrecision">` +
+    // sweat flying off him
+    [[8, 4, 4.5, 2], [10, 3.4, 8, 0.6], [14, 3.4, 15, 0.4], [7, 6, 3, 6.5]]
+      .map(([x, y, x2, y2], i) =>
+        `<circle cx="${x}" cy="${y}" r="0.45" fill="#7fc4ff" opacity="0">` +
+        anim('cx', `${x};${x2}`, '0.8s', `begin="${(i * 0.2).toFixed(1)}s" ${LOOP}`) + anim('cy', `${y};${y2}`, '0.8s', `begin="${(i * 0.2).toFixed(1)}s" ${LOOP}`) +
+        anim('opacity', '0;1;0', '0.8s', `begin="${(i * 0.2).toFixed(1)}s" ${LOOP}`) + `</circle>`,
+      )
+      .join('') +
+    // the thermometer, nearly at the top
+    `<rect x="24.6" y="0.6" width="2" height="9" rx="1" fill="#f6f4ee"/><circle cx="25.6" cy="10" r="1.8" fill="#f6f4ee"/><circle cx="25.6" cy="10" r="1.25" fill="#e5484d"/>` +
+    `<rect x="25.1" y="2" width="1" height="8" rx="0.4" fill="#e5484d">${anim('y', '2.4;1.5;2.4', '1.4s')}${anim('height', '7.6;8.5;7.6', '1.4s')}</rect>` +
+    [2, 3.6, 5.2, 6.8].map(y => `<rect x="26.9" y="${y}" width="0.9" height="0.25" fill="#cfcdc6"/>`).join('') +
+    `</g>`,
+)
+
 /** Pressing Clawd plays these in turn; the power-up runs longer than the rest. */
 const ALL_TRICKS = [...CLAWD_TRICKS, CLAWD_POWER]
 const POWER_MS = 4_500
@@ -623,6 +759,9 @@ const REACTIONS = [
   { name: 'Taking notes', how: 'Type in the prompt box', art: CLAWD_WRITING },
   { name: 'Asleep', how: 'Send "sleep" or "gn", or be away 3 minutes', art: CLAWD_ASLEEP },
   { name: 'Celebrating', how: 'Send "w"', art: CLAWD_W },
+  { name: 'Dancing', how: 'A task over 1 minute finishes', art: CLAWD_DANCING },
+  { name: 'Sad', how: 'A step fails', art: CLAWD_SAD },
+  { name: 'Sweating', how: 'Any ring reaches 90%', art: CLAWD_SWEATING },
 ] as const
 
 /** Backdrops: a full-window place behind the app for each of Clawd's moods, with a tiny Clawd in it. Built once, here. */
@@ -900,6 +1039,75 @@ const SCENE_W = scene(
     }),
 )
 
+/** A rainy night street: one lamp, puddles rippling, and Clawd looking down under an umbrella. */
+const SCENE_SAD = scene(
+  [[0, '#0b111d'], [0.5, '#1d2a3d'], [0.85, '#3a4a5e']],
+  PULSE('lamp', 0.75, 1, 3) + SWAY('c1', 110, 0, 50) + SWAY('c2', -130, 0, 64) + BOB +
+    '.drop{animation-name:drop;animation-timing-function:linear}@keyframes drop{from{transform:translate(0,-80px)}to{transform:translate(-150px,1120px)}}' +
+    '.ripple{opacity:0.2;animation-name:ripple;animation-timing-function:ease-out}@keyframes ripple{0%{transform:scale(0.1);opacity:0.8}70%,100%{transform:scale(1);opacity:0}}',
+  round('g1', [[0, '#ffdf9e', 0.7], [0.3, '#f0b86a', 0.25], [1, '#f0b86a', 0]]) + round('puff', [[0, '#4a586d', 0.85], [1, '#27344a', 0]]) +
+    down('wet', [[0, '#2c3a50'], [1, '#0c121d']]) + down('cone', [[0, '#ffdf9e', 0.35], [1, '#ffdf9e', 0]]),
+  ['c1', 'c2'].map((c, k) => `<g class="a ${c}">${many(9, i => `<ellipse cx="${n1(i * 200 + span(-50, 50))}" cy="${n1(span(20, 150) + k * 50)}" rx="${n1(span(190, 300))}" ry="${n1(span(60, 110))}" fill="url(#puff)"/>`)}</g>`).join('') +
+    towers(760, 120, 330, '#172234', 0) + towers(800, 70, 220, '#101928', 0.1) + '<rect y="800" width="1600" height="200" fill="url(#wet)"/>' +
+    '<path d="M1180 330L1010 850H1350Z" fill="url(#cone)"/><path d="M1176 850V320Q1176 296 1200 296H1210" fill="none" stroke="#0a101a" stroke-width="10" transform="translate(-60 0)"/><path d="M1140 300h80l-14 -22h-52z" fill="#0a101a"/>' +
+    disc('g1', 1180, 320, 260, 'lamp') + '<ellipse cx="1180" cy="308" rx="26" ry="9" fill="#fff0c9"/>' +
+    '<ellipse cx="1200" cy="868" rx="190" ry="15" fill="#ffdf9e" opacity="0.2"/>' +
+    many(14, () => `<ellipse class="a ripple" cx="${n1(span(30, 1570))}" cy="${n1(span(835, 975))}" rx="${n1(span(26, 52))}" ry="${n1(span(5, 9))}" fill="none" stroke="#a9c6e6" stroke-width="2.500" ${pace(span(2, 4))}/>`) +
+    tiny(1250, 862, 9, '#c96c4e', '<path d="M-2.500 -4.800h1v1.300h-1zM1.500 -4.800h1v1.300h-1z" fill="#1f1e1d"/><path d="M-3 -5.200l1.700 -.8v.4l-1.700 .8zM3 -5.200l-1.700 -.8v.4l1.700 .8z" fill="#1f1e1d"/>', 'bob') +
+    '<path d="M1302 832V738" stroke="#0a101a" stroke-width="5"/><path d="M1190 748Q1200 668 1302 662Q1404 668 1414 748Q1388 732 1362 748Q1332 732 1302 748Q1272 732 1242 748Q1216 732 1190 748Z" fill="#4a6fd8"/>' +
+    many(90, () => `<path class="a drop" d="M${n1(span(0, 1760))} -20l-5 38" stroke="#b5d2f0" stroke-width="2" stroke-linecap="round" opacity="${n1(span(0.2, 0.6))}" ${pace(span(0.9, 1.7))}/>`),
+)
+
+/** A disco: a mirror ball, sweeping beams, a floor of lit tiles, and Clawd in the middle of it. */
+const SCENE_DANCING = scene(
+  [[0, '#0d0620'], [0.55, '#2a0f4a'], [0.8, '#4a1763']],
+  RISE + PULSE('halo', 0.55, 1, 1.2) +
+    '.ray{transform-box:view-box;transform-origin:1200px 170px;animation-name:ray;animation-timing-function:ease-in-out;animation-direction:alternate}@keyframes ray{from{transform:rotate(-24deg)}to{transform:rotate(24deg)}}' +
+    '.tile{animation-name:tile;animation-timing-function:ease-in-out}@keyframes tile{0%,100%{opacity:0.15}50%{opacity:0.75}}' +
+    '.glit{animation-name:glit}@keyframes glit{0%,100%{opacity:0.1}50%{opacity:1}}' +
+    '.jive{transform-origin:50% 100%;animation:jive 0.5s ease-in-out infinite alternate}@keyframes jive{from{transform:translate(-2px,0) rotate(-9deg)}to{transform:translate(2px,-1.500px) rotate(9deg)}}',
+  round('g1', [[0, '#ffffff', 0.5], [0.3, '#c08bff', 0.25], [1, '#c08bff', 0]]) + round('ball', [[0, '#e9edf7'], [0.6, '#9aa5bd'], [1, '#4d5673']]) +
+    round('spot', [[0, '#ff8fc4', 0.6], [1, '#ff8fc4', 0]]) + '<clipPath id="orb"><circle cx="1200" cy="170" r="84"/></clipPath>',
+  [['#ff5fa2', 62], ['#ffd24a', 30], ['#4cd6a0', 2], ['#5aa9ff', -28], ['#b07cff', -58]].map(([c, a]) =>
+    `<g transform="rotate(${a} 1200 170)"><path class="ray" d="M1200 170L1040 2000H1360Z" fill="${c}" opacity="0.2" ${pace(span(5, 8))}/></g>`).join('') +
+    disc('g1', 1200, 170, 330, 'halo') + '<path d="M1200 0V90" stroke="#c9d2e3" stroke-width="4"/><circle cx="1200" cy="170" r="84" fill="url(#ball)"/>' +
+    `<g clip-path="url(#orb)"><path d="${many(8, i => `M1116 ${98 + i * 21}h168`)}${many(9, i => `M${1116 + i * 21} 86v168`)}" stroke="#3c4460" stroke-width="2" opacity="0.6"/>` +
+    many(26, () => `<rect class="a glit" x="${1118 + Math.floor(rnd() * 8) * 21}" y="${100 + Math.floor(rnd() * 7) * 21}" width="17" height="17" fill="#fff" ${pace(span(1, 3))}/>`) + '</g>' +
+    // spots of light drifting over the walls
+    many(34, i => `<circle class="a glit" cx="${n1(span(20, 1580))}" cy="${n1(span(40, 720))}" r="${n1(span(4, 11))}" fill="${DISCO[i % DISCO.length]}" ${pace(span(2, 5))}/>`) +
+    // the floor, in perspective
+    '<path d="M0 780H1600V1000H0Z" fill="#150a2a"/>' +
+    [[780, 830], [830, 900], [900, 1000]].map(([y0 = 0, y1 = 0]) => many(14, i => {
+      const at = (k: number, y: number) => n1(800 + (k - 7) * (130 + (y - 780) * 0.8))
+      return `<path class="a tile" d="M${at(i, y0)} ${y0}H${at(i + 1, y0)}L${at(i + 1, y1)} ${y1}H${at(i, y1)}Z" fill="${DISCO[Math.floor(rnd() * DISCO.length)]}" stroke="#150a2a" stroke-width="4" ${pace(span(1.5, 4))}/>`
+    })).join('') +
+    '<ellipse cx="1200" cy="880" rx="200" ry="34" fill="url(#spot)"/>' +
+    tiny(1200, 880, 15, '#d97757', '<path d="M-3.300 -5.700h2.700v.4h1.200v-.4h2.700v1.500h-2.700v-.7h-1.200v.7h-2.700z" fill="#1f1e1d"/><path d="M-2.900 -5.400h.8v.4h-.8zM1 -5.400h.8v.4h-.8z" fill="#8fc2ff"/>', 'jive') +
+    risers(14, () => `<path d="M${n1(span(40, 1560))} 1060v-44l26 -8v44" fill="none" stroke="${DISCO[Math.floor(rnd() * DISCO.length)]}" stroke-width="6" stroke-linejoin="round" opacity="0.7"/>`, 9, 16),
+)
+
+/** A volcano about to blow: a red sky, a river of lava, embers, and Clawd sweating on a rock. */
+const SCENE_SWEATING = scene(
+  [[0, '#1a0709'], [0.45, '#5a1512'], [0.75, '#b23a1c'], [0.9, '#f08a3c']],
+  RISE + BOB + PULSE('hot', 0.6, 1, 1.6) + SWAY('c1', 90, -10, 22) +
+    '.spurt{animation-name:spurt;animation-timing-function:ease-out}@keyframes spurt{0%{transform:translate(0,0);opacity:0}10%{opacity:1}100%{transform:translate(var(--dx),-300px);opacity:0}}' +
+    '.flow{stroke-dasharray:60 34;animation:flow 3s linear infinite}@keyframes flow{from{stroke-dashoffset:94}to{stroke-dashoffset:0}}' +
+    '.sweat{animation-name:sweat;animation-timing-function:ease-in}@keyframes sweat{0%{transform:translateY(0);opacity:0}20%{opacity:1}100%{transform:translateY(58px);opacity:0}}',
+  round('g1', [[0, '#ffe08a', 0.9], [0.3, '#ff8a3c', 0.45], [1, '#ff5a1f', 0]]) + round('ash', [[0, '#3a1416', 0.9], [1, '#3a1416', 0]]) +
+    down('cone', [[0, '#5b1f1c'], [1, '#1c090c']]) + down('lava', [[0, '#ffd45e'], [0.5, '#ff7a2a'], [1, '#d8321a']]),
+  `<g class="a c1">${many(10, i => `<ellipse cx="${n1(950 + span(-260, 330))}" cy="${n1(60 + i * 18)}" rx="${n1(span(150, 290))}" ry="${n1(span(45, 85))}" fill="url(#ash)"/>`)}</g>` +
+    disc('g1', 1000, 330, 420, 'hot') + peaks(700, 150, 220, '#4a1715') +
+    '<path d="M560 900L900 350Q930 372 960 352Q1000 376 1040 352Q1070 372 1100 350L1460 900Z" fill="url(#cone)"/>' +
+    '<path d="M900 350Q930 372 960 352Q1000 376 1040 352Q1070 372 1100 350L1078 330H922Z" fill="url(#lava)"/>' +
+    '<path d="M985 355Q960 450 1010 530T980 700T1040 900" fill="none" stroke="#d8321a" stroke-width="38" stroke-linecap="round"/><path class="flow" d="M985 355Q960 450 1010 530T980 700T1040 900" fill="none" stroke="#ffd45e" stroke-width="15" stroke-linecap="round"/>' +
+    many(16, () => `<circle class="a spurt" cx="${n1(span(935, 1065))}" cy="345" r="${n1(span(4, 10))}" fill="#ffb347" style="--dx:${n1(span(-170, 170))}px;animation-duration:${n1(span(1.4, 3))}s;animation-delay:-${n1(span(0, 3))}s"/>`) +
+    ridge(850, 20, [1, 2], '#2a0d0f') + '<rect y="900" width="1600" height="100" fill="url(#lava)" class="a hot"/>' +
+    '<path d="M0 1000V905L120 890L260 925L420 900L560 940L700 1000ZM1160 1000L1190 890L1290 868H1400L1480 900L1600 885V1000Z" fill="#160709"/>' +
+    tiny(1345, 870, 10, '#e0603f', '<path d="M-3 -5.800h1.700v1.900h-1.700zM1.300 -5.800h1.700v1.900h-1.700z" fill="#fff"/><path d="M-2.500 -5.200h.8v.9h-.8zM1.800 -5.200h.8v.9h-.8z" fill="#1f1e1d"/>', 'bob') +
+    [[1296, 806], [1393, 800], [1404, 822]].map(([x, y]) => `<path class="a sweat" d="M${x} ${y}q-8 13 0 16q8 -3 0 -16z" fill="#8fd0ff" ${pace(span(1.2, 2))}/>`).join('') +
+    risers(40, () => `<circle cx="${n1(rnd() * 1600)}" cy="1060" r="${n1(span(1.5, 5))}" fill="${rnd() < 0.5 ? '#ffd27a' : '#ff8a3c'}" opacity="${n1(span(0.4, 0.9))}"/>`, 7, 16),
+)
+
 /** Each mood's backdrop, and the words that say what it shows. */
 const BACKDROPS = {
   happy: { layer: SCENE_HAPPY, alt: 'A warm sunset over drifting hills, embers rising' },
@@ -910,8 +1118,26 @@ const BACKDROPS = {
   asleep: { layer: SCENE_ASLEEP, alt: 'A night sky over a still lake, with Clawd asleep by his tent' },
   power: { layer: SCENE_POWER, alt: 'Clawd floating in a column of blue light, with rocks rising and lightning' },
   celebrate: { layer: SCENE_W, alt: 'Confetti and fireworks around a big gold W' },
+  sad: { layer: SCENE_SAD, alt: 'A rainy street at night, with Clawd under an umbrella' },
+  dancing: { layer: SCENE_DANCING, alt: 'A disco with a mirror ball, sweeping lights and a glowing floor' },
+  sweating: { layer: SCENE_SWEATING, alt: 'A volcano spitting lava under a red sky' },
 } as const
 type Mood = keyof typeof BACKDROPS
+
+/** Each mood in the bar: what it is called, its drawing (a trick's depends on the press) and the terminal's version. */
+const LOOKS: Record<Mood, { says: string; art?: string; glyph: string }> = {
+  happy: { says: 'happy', art: CLAWD_IDLE, glyph: '▐▛█▜▌' },
+  trick: { says: 'doing a trick', glyph: '\\▐▛█▜▌/' },
+  working: { says: 'working at his laptop', art: CLAWD_WORKING, glyph: '▐▛█▜▌ ✻' },
+  waiting: { says: 'waiting for a task to finish', art: CLAWD_WAITING, glyph: '▐▛█▜▌ ⧗' },
+  writing: { says: 'taking notes as you write', art: CLAWD_WRITING, glyph: '▐▛█▜▌ ✎' },
+  asleep: { says: 'asleep', art: CLAWD_ASLEEP, glyph: '▐▛█▜▌ zZ' },
+  power: { says: 'powering up', art: CLAWD_POWER, glyph: '▐▛█▜▌ ⚡' },
+  celebrate: { says: 'celebrating a W', art: CLAWD_W, glyph: '\\▐▛█▜▌/ W!' },
+  sad: { says: 'sad that something failed', art: CLAWD_SAD, glyph: '▐▛█▜▌ ︶' },
+  dancing: { says: 'dancing, the long task is done', art: CLAWD_DANCING, glyph: '\\▐▛█▜▌/ ♪' },
+  sweating: { says: 'sweating, a limit is nearly full', art: CLAWD_SWEATING, glyph: '▐▛█▜▌ 💦' },
+}
 
 /** A one-cell ring for the terminal: empty, quarter, half, three quarters, full. */
 function ringGlyph(percent: number | null): string {
@@ -966,22 +1192,34 @@ async function pokeClawd($: EngineInterface) {
   })
 }
 
-/** Clawd's mood, for the backdrop: the same order the bar picks his drawing in. */
-async function backdropMood($: EngineInterface): Promise<Mood> {
+/** Plays a short reaction to how the work went. */
+async function playMoment($: EngineInterface, kind: 'sad' | 'dancing') {
+  const count = (await read($, clawdMoment)).count + 1
+  await update($, clawdMoment, () => ({ count, kind }))
+  $.clock.after(MOMENT_MS[kind], async () => {
+    if ((await read($, clawdMoment)).count === count) await update($, clawdMoment, () => ({ count, kind: null }))
+  })
+}
+
+/** Clawd's mood, for the bar and the backdrop alike: the first of these that holds. */
+async function moodOf($: EngineInterface, isWorking: boolean): Promise<Mood> {
   const press = await read($, clawdPress)
-  const isWorking = await read($, turnRunning)
   const busy = await read($, isRewriting)
   if ((await read($, clawdW)).isActive) return 'celebrate'
   const isPowerTrick = press.isActive && (press.count - 1) % ALL_TRICKS.length === ALL_TRICKS.length - 1
   if (isPowerTrick || (!press.isActive && busy)) return 'power'
   if (press.isActive) return 'trick'
   if (await read($, clawdNap)) return 'asleep'
+  const moment = (await read($, clawdMoment)).kind
+  if (moment !== null) return moment
   if (await read($, clawdWriting)) return 'writing'
   if (await read($, clawdWaiting)) return 'waiting'
   if (isWorking) return 'working'
   const active = await read($, lastActive)
   const t = await read($, now)
   if (!busy && active > 0 && t - active > SLEEP_AFTER_MS) return 'asleep'
+  const s = await read($, snapshot)
+  if (Math.max(s?.context ?? 0, s?.fiveHour ?? 0, s?.sevenDay ?? 0) >= NEARLY_FULL) return 'sweating'
   return 'happy'
 }
 
@@ -1082,12 +1320,21 @@ export const register: Register = on => {
     return next(e)
   })
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) await update($, turnRunning, () => true)
+    if (e.agentId === undefined) {
+      runningTurn = { id: e.turnId, since: await $.clock.now() }
+      await update($, turnRunning, () => true)
+    }
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) await update($, turnRunning, () => false)
+    if (e.agentId === undefined) {
+      await update($, turnRunning, () => false)
+      const ran = runningTurn?.id === e.turnId ? (await $.clock.now()) - runningTurn.since : 0
+      runningTurn = undefined
+      if (e.reason === 'error') await playMoment($, 'sad')
+      else if (e.reason === 'answer' && ran >= LONG_TURN_MS) await playMoment($, 'dancing')
+    }
     const result = await next(e)
     lastStamp = 0
     await stampActivity($)
@@ -1101,7 +1348,9 @@ export const register: Register = on => {
       if (runningTools.has(id)) await update($, clawdWaiting, () => true)
     })
     try {
-      return await next(e)
+      const result = await next(e)
+      if (result.isError) await playMoment($, 'sad')
+      return result
     } finally {
       runningTools.delete(id)
       if (runningTools.size === 0) await update($, clawdWaiting, () => false)
@@ -1112,7 +1361,7 @@ export const register: Register = on => {
     if (e.props.plugin !== $.plugin.name || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
     const ui = $.ui.resolve(e)
     if (!('Svg' in ui)) return next(e)
-    const { layer, alt } = BACKDROPS[await backdropMood($)]
+    const { layer, alt } = BACKDROPS[await moodOf($, await read($, turnRunning))]
     await read($, fadeEnds)
     const t = await $.clock.now()
     if (shown === undefined) {
@@ -1181,51 +1430,20 @@ export const register: Register = on => {
       $.clock.after(0, () => void rewrite($, draft.text))
     }
 
-    const press = await read($, clawdPress)
-    const trick = press.isActive ? ALL_TRICKS[(press.count - 1) % ALL_TRICKS.length] : undefined
-    const isWorking = e.props.isWorking
-    const isWaiting = await read($, clawdWaiting)
-    const isWriting = await read($, clawdWriting)
-    const active = await read($, lastActive)
-    const isNapping = await read($, clawdNap)
-    const isAsleep = isNapping || (!isWorking && !busy && active > 0 && t - active > SLEEP_AFTER_MS)
-    const isCelebrating = (await read($, clawdW)).isActive
-    const isPowered = !isCelebrating && (trick === CLAWD_POWER || (!trick && busy))
-    const mood = isCelebrating
-      ? 'celebrating a W'
-      : isPowered
-      ? 'powering up'
-      : trick
-        ? 'doing a trick'
-        : isNapping
-        ? 'asleep'
-        : isWriting
-        ? 'taking notes as you write'
-        : isWaiting
-          ? 'waiting for a task to finish'
-          : isWorking
-            ? 'working at his laptop'
-            : isAsleep
-              ? 'asleep'
-              : 'happy'
+    const mood = await moodOf($, e.props.isWorking)
+    const look = LOOKS[mood]
+    const art = look.art ?? ALL_TRICKS[((await read($, clawdPress)).count - 1) % ALL_TRICKS.length] ?? CLAWD_IDLE
 
     const clawd = (
-      <Button key="clawd" plain label={`Clawd, ${mood}`} onPress={() => pokeClawd($)}>
+      <Button key="clawd" plain label={`Clawd, ${look.says}`} onPress={() => pokeClawd($)}>
         {e.surface === 'terminal' || !('Svg' in ui) ? (
-          <Text color={CLAWD}>{isCelebrating ? '\\▐▛█▜▌/ W!' : isPowered ? '▐▛█▜▌ ⚡' : trick ? '\\▐▛█▜▌/' : isNapping ? '▐▛█▜▌ zZ' : isWriting ? '▐▛█▜▌ ✎' : isWaiting ? '▐▛█▜▌ ⧗' : isWorking ? '▐▛█▜▌ ✻' : isAsleep ? '▐▛█▜▌ zZ' : '▐▛█▜▌'}</Text>
+          <Text color={CLAWD}>{look.glyph}</Text>
         ) : (
           <Box>
             <ui.Svg
               key="clawd-art"
-              source={
-                isCelebrating
-                  ? CLAWD_W
-                  : isPowered
-                  ? CLAWD_POWER
-                  : (trick ??
-                    (isNapping ? CLAWD_ASLEEP : isWriting ? CLAWD_WRITING : isWaiting ? CLAWD_WAITING : isWorking ? CLAWD_WORKING : isAsleep ? CLAWD_ASLEEP : CLAWD_IDLE))
-              }
-              alt={`Clawd, ${mood}`}
+              source={art}
+              alt={`Clawd, ${look.says}`}
               width={72}
               height={29}
             />

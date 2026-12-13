@@ -329,7 +329,7 @@ test('a right-click on the bar lists every reaction and how to get it, and a lef
   expect(await shows(/reactions/)).toBe(false)
   for (const sheet of ['over-rings', 'over-clawd']) {
     await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: sheet })
-    for (const name of ['Happy', 'Trick', 'Power-up', 'Working', 'Waiting', 'Taking notes', 'Asleep', 'Celebrating']) {
+    for (const name of ['Happy', 'Trick', 'Power-up', 'Working', 'Waiting', 'Taking notes', 'Asleep', 'Celebrating', 'Dancing', 'Sad', 'Sweating']) {
       expect(await shows(new RegExp(`^${name}$`))).toBe(true)
     }
     expect(await shows(/Send "w"/)).toBe(true)
@@ -347,4 +347,66 @@ test('a right-click on the bar lists every reaction and how to get it, and a lef
   await ui.pointer({ type: 'down', button: 'left', x: 1, y: 0, in: 'over-rings' })
   expect((await ui.find({ type: 'Button', key: 'clawd' }))?.props.label).toBe('Clawd, happy')
   await ui.unmount()
+})
+
+test('Clawd is sad for a moment when a step fails, and not when it works', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  let fails = false
+  on('tool.call', () => (fails ? { isError: true, result: 'no', text: 'no' } : { result: {} }) as never)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, isWorking: true } })
+  const mood = async () => (await ui.find({ type: 'Button', key: 'clawd' }))?.props.label
+
+  await $.tool.call({ tool: 'Bash', command: 'ok' })
+  expect(await mood()).toBe('Clawd, working at his laptop')
+  fails = true
+  await $.tool.call({ tool: 'Bash', command: 'bad' })
+  expect(await mood()).toBe('Clawd, sad that something failed')
+  await clock.advance(6_000)
+  expect(await mood()).toBe('Clawd, working at his laptop')
+  await ui.unmount()
+})
+
+test('Clawd dances when a long task is done, not a short or a stopped one, and is sad when a reply fails', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const mood = async () => (await ui.find({ type: 'Button', key: 'clawd' }))?.props.label
+  const turn = async (turnId: string, ms: number, reason: string) => {
+    await $.turn.start({ text: 'go', turnId } as never)
+    await clock.advance(ms)
+    await $.turn.complete({ text: 'done', turnId, reason } as never)
+    const now = await mood()
+    await clock.advance(9_000)
+    expect(await mood()).toBe('Clawd, happy')
+    return now
+  }
+
+  expect(await turn('short', 20_000, 'answer')).toBe('Clawd, happy')
+  expect(await turn('long', 70_000, 'answer')).toBe('Clawd, dancing, the long task is done')
+  expect(await turn('stopped', 70_000, 'aborted')).toBe('Clawd, happy')
+  expect(await turn('broken', 5_000, 'error')).toBe('Clawd, sad that something failed')
+  await ui.unmount()
+})
+
+test('Clawd sweats when a ring reaches 90%, with the volcano behind him', async ($, on) => {
+  mock.clock(on, { now: T0 })
+  engine(on, usage({ rateLimits: [{ kind: 'five_hour', percentUsed: 91 }] as never }))
+  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'look' } }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const bar = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await bar.find({ type: 'Button', key: 'clawd' }))?.props.label).toBe('Clawd, sweating, a limit is nearly full')
+  const ui = await $.ui.mount({
+    plugin: 'usage-bar',
+    component: 'Backdrop',
+    surface: 'desktop',
+    props: { scene: 'clawd-mood', plugin: 'usage-bar', glass: false, overrideColorScheme: 'dark' },
+  })
+  expect((await ui.find({ type: 'Svg' }))?.props.alt).toMatch(/volcano/)
+  await ui.unmount()
+  await bar.unmount()
 })

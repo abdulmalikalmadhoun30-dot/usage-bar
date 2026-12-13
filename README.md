@@ -20,6 +20,9 @@ A mod for Claude Code that puts a small bar above the prompt: how much you have 
 | You are typing | takes notes |
 | You are away for 3 minutes, or you send "sleep" or "gn" | falls asleep |
 | You send "w" | celebrates with confetti |
+| A task that took over a minute finishes | dances at the disco |
+| A step or a reply fails | is sad, under his own raincloud |
+| Any ring reaches 90% | sweats (when nothing else is going on) |
 
 In the desktop app, right-click the bar to see all of his reactions and how to get each one. Right-click again, or press Close, to put the list away.
 
@@ -27,7 +30,7 @@ He also powers up while Master prompt is rewriting your draft. Words like "sleep
 
 ## Backdrops
 
-In the desktop app, the whole window gets an animated backdrop to match Clawd's mood: a sunset, a city at night, a desert with a giant hourglass, ink mountains, a moonlit lake, a storm of blue light, or fireworks. They fade from one to the next.
+In the desktop app, the whole window gets an animated backdrop to match Clawd's mood: a sunset, a city at night, a desert with a giant hourglass, ink mountains, a moonlit lake, a storm of blue light, fireworks, a rainy street, a disco, or a volcano. They fade from one to the next.
 
 The backdrops replace any other theme you have on, and switch the app to dark mode. In a terminal you get a simpler text version of the bar, with no backdrop.
 
