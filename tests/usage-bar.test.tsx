@@ -57,7 +57,7 @@ test('the bar shows context, 5h, 7d rings and a warm cache, on both surfaces', a
     expect((await ui.find({ type: 'Text', text: /Context 42%/ }))?.text).toBe('Context 42%')
     expect((await ui.find({ type: 'Text', text: /^5h/ }))?.text).toBe('5h 64%')
     expect((await ui.find({ type: 'Text', text: /^7d/ }))?.text).toBe('7d 12%')
-    expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache warm · 37m left')
+    expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache 37m left')
     expect(await ui.find({ type: 'Button', key: 'master' })).toBeTruthy()
     await ui.unmount()
   }
@@ -69,10 +69,10 @@ test('the cache counts down and turns cold', async ($, on) => {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache warm · 2m left')
+  expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache 2m left')
 
   await clock.advance(90_000)
-  expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache warm · 1m left')
+  expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache 1m left')
 
   await clock.advance(60_000)
   expect((await ui.find({ type: 'Text', text: /Cache/ }))?.text).toBe('Cache cold')
@@ -237,7 +237,7 @@ test('the fourth press powers Clawd up for longer than the other tricks', async 
   }
   await $.ui.press({ plugin: 'usage-bar', key: 'clawd' })
   expect(await mood()).toBe('Clawd, powering up')
-  await clock.advance(3_000)
+  await clock.advance(11_000)
   expect(await mood()).toBe('Clawd, powering up')
   await clock.advance(2_000)
   expect(await mood()).toBe('Clawd, happy')
@@ -259,7 +259,7 @@ test('sending a W makes Clawd celebrate, and "w/" for "with" does not', async ($
   for (const w of ['W', 'w!!', 'big W', "that's a w", 'www']) {
     await send(w)
     expect(await mood()).toBe('Clawd, celebrating a W')
-    await clock.advance(5_000)
+    await clock.advance(16_000)
     expect(await mood()).toBe('Clawd, happy')
   }
   await ui.unmount()
@@ -374,7 +374,9 @@ test('Clawd is sad for a moment when a step fails, and not when it works', async
   fails = true
   await $.tool.call({ tool: 'Bash', command: 'bad' })
   expect(await mood()).toBe('Clawd, sad that something failed')
-  await clock.advance(6_000)
+  await clock.advance(19_000)
+  expect(await mood()).toBe('Clawd, sad that something failed')
+  await clock.advance(2_000)
   expect(await mood()).toBe('Clawd, working at his laptop')
   await ui.unmount()
 })
@@ -392,7 +394,7 @@ test('Clawd dances when a long task is done, not a short or a stopped one, and i
     await clock.advance(ms)
     await $.turn.complete({ answer: 'done', turnId, reason } as never)
     const now = await mood()
-    await clock.advance(9_000)
+    await clock.advance(21_000)
     expect(await mood()).toBe('Clawd, happy')
     return now
   }
@@ -524,5 +526,147 @@ test('an outfit of your own joins the list and is worn like the rest', async ($,
   expect(kept.get('outfit')).toBe('own')
   const bar = (await ui.findAll({ type: 'Svg' })).find(x => /^Clawd, /.test(String(x.props.alt)))
   expect(String(bar?.props.source)).toMatch(/#123456/)
+  await ui.unmount()
+})
+
+test('clicking a reaction in the list plays it in the bar, the backdrop and the speakers, until it ends or you stop it', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'look' } }))
+  const played: string[] = []
+  on('audio.play', (_, e) => {
+    played.push(JSON.stringify(e).match(/sounds\/(\w+)\.wav/)?.[1] ?? '?')
+    return { value: undefined } as never
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  // even while Claude works
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, isWorking: true } })
+  const scene = await $.ui.mount({
+    plugin: 'usage-bar',
+    component: 'Backdrop',
+    surface: 'desktop',
+    props: { scene: 'clawd-mood', plugin: 'usage-bar', glass: false, overrideColorScheme: 'dark' },
+  })
+  const mood = async () => (await ui.find({ type: 'Button', key: 'clawd' }))?.props.label
+  const behind = async () => (await scene.find({ type: 'Svg' }))?.props.alt
+  await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: 'over-rings' })
+
+  for (const [key, says, place, sound] of [
+    ['sad', /sad/, /rainy street/, 'sad'],
+    ['dancing', /dancing/, /disco/, 'done'],
+    ['sweating', /sweating/, /volcano/, ''],
+    ['celebrate', /celebrating/, /fireworks/, 'win'],
+    ['power', /powering up/, /blue light/, 'power'],
+    ['waiting', /waiting/, /hourglass/, ''],
+    ['writing', /taking notes/, /paper planes/, ''],
+    ['asleep', /asleep/, /night sky/, 'sleep'],
+    ['happy', /happy/, /sunset/, ''],
+  ] as const) {
+    await ui.press({ key: `play-${key}` })
+    await clock.advance(2_000)
+    expect(await mood()).toMatch(says)
+    expect(await behind()).toMatch(place)
+    expect(played.splice(0).join()).toBe(sound)
+  }
+
+  // the rain stays a good while, then Clawd goes back to what he was doing
+  await ui.press({ key: 'play-sad' })
+  await clock.advance(18_000)
+  expect(await mood()).toMatch(/sad/)
+  expect(await ui.find({ type: 'Text', text: /Playing/ })).toBeTruthy()
+  await clock.advance(3_000)
+  expect(await mood()).toMatch(/working/)
+
+  // a second click stops it, and something newer takes its place
+  await ui.press({ key: 'play-sad' })
+  await ui.press({ key: 'play-sad' })
+  expect(await mood()).toMatch(/working/)
+  await ui.press({ key: 'play-sad' })
+  await $.prompt.submit({ text: 'w' } as never)
+  expect(await mood()).toMatch(/celebrating/)
+  await clock.advance(16_000)
+  for (let i = 0; i < 5; i++) {
+    await ui.press({ key: 'play-trick' })
+    expect(await mood()).toBe('Clawd, doing a trick')
+  }
+  await scene.unmount()
+  await ui.unmount()
+})
+
+test('the newest thing you do cuts a long reaction short', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  on('tool.call', () => ({ isError: true, result: 'no', text: 'no' }) as never)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const mood = async () => (await ui.find({ type: 'Button', key: 'clawd' }))?.props.label
+  const send = (text: string) => $.prompt.submit({ text } as never)
+
+  await send('w')
+  await ui.press({ key: 'clawd' })
+  expect(await mood()).toBe('Clawd, doing a trick')
+  await send('w')
+  await send('gn')
+  expect(await mood()).toBe('Clawd, asleep')
+  await ui.press({ key: 'clawd' })
+  await clock.advance(2_500)
+  expect(await mood()).toBe('Clawd, happy')
+  await $.tool.call({ tool: 'Bash', command: 'bad' })
+  expect(await mood()).toBe('Clawd, sad that something failed')
+  await send('try again')
+  expect(await mood()).toBe('Clawd, happy')
+  // a party cut short does not end the next one early
+  await send('w')
+  await clock.advance(10_000)
+  await send('w')
+  await clock.advance(10_000)
+  expect(await mood()).toBe('Clawd, celebrating a W')
+  await ui.unmount()
+})
+
+test('the rain stops once Claude recovers, and nothing is left on after a reload', async ($, on) => {
+  mock.clock(on, { now: T0 })
+  engine(on, usage())
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('tool.call', () => ({ isError: true, result: 'no', text: 'no' }) as never)
+  const start = () => $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await start()
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const mood = async () => (await ui.find({ type: 'Button', key: 'clawd' }))?.props.label
+
+  for (const reason of ['answer', 'aborted']) {
+    await $.turn.start({ text: 'go', turnId: reason } as never)
+    await $.tool.call({ tool: 'Bash', command: 'bad' })
+    expect(await mood()).toBe('Clawd, sad that something failed')
+    await $.turn.complete({ answer: 'fixed', turnId: reason, reason } as never)
+    expect(await mood()).toBe('Clawd, happy')
+  }
+
+  await $.prompt.submit({ text: 'w' } as never)
+  expect(await mood()).toBe('Clawd, celebrating a W')
+  await start()
+  expect(await mood()).toBe('Clawd, happy')
+  await ui.unmount()
+})
+
+test('muting stops the sound that is playing', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  engine(on, usage())
+  let signal: AbortSignal | undefined
+  on('audio.play', (_, e, next) => {
+    signal = next.signal
+    return new Promise(done => next.signal.addEventListener('abort', () => done({ value: undefined } as never)))
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'clawd' })
+  await clock.advance(10)
+  expect(signal?.aborted).toBe(false)
+  await ui.press({ key: 'sound' })
+  expect(signal?.aborted).toBe(true)
   await ui.unmount()
 })

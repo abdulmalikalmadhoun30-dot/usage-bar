@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionMeasureInput, SessionUsage } from 'claude-code'
 
-import type { Outfit, Snapshot } from '../types'
+import type { Mood, Outfit, Snapshot } from '../types'
 
 const snapshot = atom({ plugin: 'usage-bar', key: 'snapshot' } as const, null)
 const now = atom({ plugin: 'usage-bar', key: 'now' } as const, 0)
@@ -26,7 +26,7 @@ let nextToolId = 0
 
 /** A short reaction to how the work went: sad when something fails, a dance when a long task is done. */
 const clawdMoment = atom({ plugin: 'usage-bar', key: 'clawdMoment' } as const, { count: 0, kind: null })
-const MOMENT_MS = { sad: 5_000, dancing: 8_000 } as const
+const MOMENT_MS = { sad: 20_000, dancing: 20_000 } as const
 /** A turn that ran at least this long is worth a dance when it is answered. */
 const LONG_TURN_MS = 60_000
 /** The main turn running now, and when it began. */
@@ -49,6 +49,10 @@ const WRITING_FOR_MS = 1_500
 /** When you last typed, in $.clock.now() ms. */
 let lastEditAt = 0
 
+/** The reaction you picked from the list, playing now whatever else goes on. */
+const clawdShow = atom({ plugin: 'usage-bar', key: 'clawdShow' } as const, { count: 0, mood: null })
+const SHOW_MS = 20_000
+
 const clawdNap = atom({ plugin: 'usage-bar', key: 'clawdNap' } as const, false)
 
 /** Whether a message tells Clawd to sleep: "sleep", "go to sleep", "nap", "goodnight", "gn clawd". */
@@ -65,7 +69,7 @@ let isRedrawDue = false
 const turnRunning = atom({ plugin: 'usage-bar', key: 'turnRunning' } as const, false)
 
 /** How long the W celebration plays. */
-const W_MS = 4_200
+const W_MS = 15_000
 
 /** Whether a message is a W ("w", "W!!", "big w", "that's a w", "w claude"), and not "w/" for "with". */
 function isW(text: string): boolean {
@@ -124,6 +128,33 @@ function ringSvg(percent: number | null): string {
   )
 }
 
+/** A key of the bar: every button is drawn on one, so they match. */
+const keySvg = (width: number, isLit: boolean, inner: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="28" viewBox="0 0 ${width} 28" fill="none" stroke-linecap="round" stroke-linejoin="round">` +
+  `<rect x="1" y="1" width="${width - 2}" height="26" rx="7" fill="#ffffff" fill-opacity="${isLit ? 0.14 : 0.06}" stroke="#ffffff" stroke-opacity="${isLit ? 0.28 : 0.16}"/>` +
+  `${inner}</svg>`
+const KEY_INK = '#f4f1ec'
+const KEY_DIM = '#a5a0a8'
+
+/** The mute button: a speaker with sound waves, or dimmed and crossed out in red. */
+const speakerSvg = (isOn: boolean) => {
+  const ink = isOn ? KEY_INK : KEY_DIM
+  return keySvg(28, isOn,
+    `<path d="M7 11.500H9.800L13.800 8V20L9.800 16.500H7Z" fill="${ink}" stroke="${ink}" stroke-width="1.400"/>` +
+      (isOn
+        ? `<path d="M17 11.300Q18.900 14 17 16.700M19.600 9Q23 14 19.600 19" stroke="${ink}" stroke-width="1.700"/>`
+        : `<path d="M17.300 11.500L22.300 16.500M22.300 11.500L17.300 16.500" stroke="#ff6b6b" stroke-width="2"/>`))
+}
+
+/** The Master prompt button: a spark that turns while the draft is being rewritten. */
+const MASTER_WIDTH = 126
+const masterSvg = (isBusy: boolean) =>
+  keySvg(MASTER_WIDTH, !isBusy,
+    `<g transform="translate(16 14)"><path d="M0 -6Q0.900 -0.900 6 0Q0.900 0.900 0 6Q-0.900 0.900 -6 0Q-0.900 -0.900 0 -6Z" fill="#e88a68">` +
+      (isBusy ? `<animateTransform attributeName="transform" type="rotate" values="0;360" dur="1.2s" repeatCount="indefinite"/>` : '') +
+      `</path></g>` +
+      `<text x="28" y="18.500" font-family="-apple-system, system-ui, sans-serif" font-size="13" font-weight="500" fill="${isBusy ? KEY_DIM : KEY_INK}">${isBusy ? 'Rewriting…' : 'Master prompt'}</text>`)
+
 const CLAWD = '#d97757'
 const CLAWD_EYE = '#1f1e1d'
 const LOOP = 'repeatCount="indefinite"'
@@ -137,8 +168,10 @@ const move = (type: string, values: string, dur: string, extra = LOOP) =>
   `<animateTransform attributeName="transform" type="${type}" values="${values}" dur="${dur}" ${extra}/>`
 /** A group that runs one transform animation over what it holds. */
 const g = (animation: string, inner: string) => `<g>${animation}${inner}</g>`
+/** The size of his drawings in the bar: 2.4 px a step, with headroom for a hat. */
+const ART = { width: 72, height: 32 }
 const svg = (inner: string) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="72" height="29" viewBox="0 0 30 12" shape-rendering="crispEdges">${inner}</svg>`
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${ART.width}" height="${ART.height}" viewBox="0 -1.350 30 13.350" shape-rendering="crispEdges">${inner}</svg>`
 
 /** Shown from `from` to `to` of a loop or one-shot `dur` (fractions), hidden otherwise. */
 const between = (from: number, to: number, dur: string, extra = LOOP) =>
@@ -248,7 +281,7 @@ const CLAWD_IDLE = svg(
       g(move('translate', '0 0;0 0;0 -2.5;0 -2.5', '9s', `keyTimes="0;0.17;0.27;1" ${LOOP}`), heart(4.6, -1.5)) +
       `</g>` +
       g(
-        move('translate', '0 0;0 0;0 -3;0 0;0 -2;0 0;0 0', '9s', `keyTimes="0;0.17;0.19;0.21;0.23;0.25;1" ${LOOP}`),
+        move('translate', '0 0;0 0;0 -2.2;0 0;0 -1.5;0 0;0 0', '9s', `keyTimes="0;0.17;0.19;0.21;0.23;0.25;1" ${LOOP}`),
         g(
           move('rotate', '0 5.5 7;0 5.5 7;-12 5.5 7;12 5.5 7;-12 5.5 7;12 5.5 7;0 5.5 7;0 5.5 7', '9s', `keyTimes="0;0.44;0.46;0.48;0.5;0.52;0.54;1" ${LOOP}`),
           g(
@@ -272,7 +305,7 @@ const CLAWD_TRICKS = [
   // a jump for joy, arms up, then hearts
   svg(
     g(
-      move('translate', '9.5 4;9.5 4.8;9.5 1.5;9.5 4;9.5 4.5;9.5 4;9.5 4', '1.8s', `keyTimes="0;0.12;0.38;0.6;0.68;0.76;1" ${ONCE}`),
+      move('translate', '9.5 4;9.5 4.8;9.5 2;9.5 4;9.5 4.5;9.5 4;9.5 4', '1.8s', `keyTimes="0;0.12;0.38;0.6;0.68;0.76;1" ${ONCE}`),
       clawd({
         eyes: happyEyes,
         armL: anim('y', '2;2;0;0', '1.8s', `keyTimes="0;0.12;0.3;1" ${ONCE}`),
@@ -286,14 +319,14 @@ const CLAWD_TRICKS = [
   // a dance, swaying side to side, with sparkles
   svg(
     g(
-      move('translate', '9.5 4;8.3 3.6;9.5 4;10.7 3.6;9.5 4', '0.6s', 'repeatCount="3"'),
+      move('translate', '9.5 4;8.3 3.6;9.5 4;10.7 3.6;9.5 4', '0.6s', LOOP),
       g(
-        move('rotate', '0 5.5 7;-12 5.5 7;0 5.5 7;12 5.5 7;0 5.5 7', '0.6s', 'repeatCount="3"'),
+        move('rotate', '0 5.5 7;-12 5.5 7;0 5.5 7;12 5.5 7;0 5.5 7', '0.6s', LOOP),
         clawd({ eyes: happyEyes, armL: anim('y', '0;1;0', '0.3s'), armR: anim('y', '1;0;1', '0.3s'), legs: walkingLegs }),
       ),
     ) +
       [sparkle(6, 2), sparkle(23, 3), sparkle(8, 8), sparkle(21, 8)]
-        .map((s, i) => `<g opacity="0">${anim('opacity', '0;1;0', '0.6s', `begin="${(i * 0.15).toFixed(2)}s" repeatCount="3"`)}${s}</g>`)
+        .map((s, i) => `<g opacity="0">${anim('opacity', '0;1;0', '0.6s', `begin="${(i * 0.15).toFixed(2)}s" ${LOOP}`)}${s}</g>`)
         .join(''),
   ),
   // a big wave hello
@@ -501,11 +534,11 @@ const CLAWD_POWER = svg(
   `<defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="0.6"/></filter></defs>` +
     `<g shape-rendering="geometricPrecision">` +
     // the world darkens as he charges
-    `<rect x="0" y="0" width="30" height="12" fill="#06122b" opacity="0">${anim('opacity', '0;0.55;0.4', '1.6s', `keyTimes="0;0.85;1" ${ONCE}`)}</rect>` +
+    `<rect x="0" y="-2" width="30" height="14" fill="#06122b" opacity="0">${anim('opacity', '0;0.55;0.4', '1.6s', `keyTimes="0;0.85;1" ${ONCE}`)}</rect>` +
     // the beam of light, bursting up, then shimmering
     `<g opacity="0">${anim('opacity', '0;1;0.6', '0.8s', `keyTimes="0;0.15;1" ${at(1.4)}`)}${anim('opacity', '0.6;0.85;0.6', '0.3s', from(2.2))}` +
-    `<rect x="10.5" y="-1" width="9" height="14" fill="${POWER_BLUE}" filter="url(#glow)" opacity="0.7"/>` +
-    `<rect x="13.5" y="-1" width="3" height="14" fill="#e8f8ff">${anim('x', '13.5;13.9;13.5', '0.2s', from(2.2))}${anim('width', '3;2.2;3', '0.2s', from(2.2))}</rect>` +
+    `<rect x="10.5" y="-2" width="9" height="15" fill="${POWER_BLUE}" filter="url(#glow)" opacity="0.7"/>` +
+    `<rect x="13.5" y="-2" width="3" height="15" fill="#e8f8ff">${anim('x', '13.5;13.9;13.5', '0.2s', from(2.2))}${anim('width', '3;2.2;3', '0.2s', from(2.2))}</rect>` +
     `</g>` +
     // the aura's flames, roaring up around him
     `<g opacity="0" filter="url(#glow)">${appearAt(1.5)}` +
@@ -607,7 +640,7 @@ const CLAWD_W = svg(
     // Clawd: leans in to read it, then hops for joy
     `<g transform="translate(4 4)">` +
     g(
-      move('translate', '0 0;0 -2.2;0 0', '0.45s', `begin="1.8s" repeatCount="5"`),
+      move('translate', '0 0;0 -2.2;0 0', '0.45s', from(1.8)),
       g(
         move('rotate', '0 5.5 7;0 5.5 7;10 5.5 7;10 5.5 7;0 5.5 7;0 5.5 7', '4s', `keyTimes="0;0.15;0.25;0.4;0.45;1" ${ONCE}`),
         clawd({
@@ -632,8 +665,8 @@ const CLAWD_W = svg(
     // confetti
     `<g opacity="0">${appearAt(1.8)}` +
     Array.from({ length: 14 }, (_, i) =>
-      `<rect x="${(1 + i * 2.1).toFixed(1)}" y="-1" width="0.6" height="0.35" fill="${CONFETTI[i % CONFETTI.length]}">` +
-      anim('y', '-1;12.5', `${(1.1 + (i % 3) * 0.2).toFixed(1)}s`, `begin="${(1.8 + (i % 5) * 0.12).toFixed(2)}s" repeatCount="2"`) +
+      `<rect x="${(1 + i * 2.1).toFixed(1)}" y="-2" width="0.6" height="0.35" fill="${CONFETTI[i % CONFETTI.length]}">` +
+      anim('y', '-2;12.5', `${(1.1 + (i % 3) * 0.2).toFixed(1)}s`, from(1.8 + (i % 5) * 0.12)) +
       anim('x', `${(1 + i * 2.1).toFixed(1)};${(1.6 + i * 2.1).toFixed(1)};${(1 + i * 2.1).toFixed(1)}`, '0.5s', from(1.8)) +
       `</rect>`,
     ).join('') +
@@ -763,7 +796,7 @@ const CLAWD_DANCING = svg(
     `</g>` +
     `<g shape-rendering="geometricPrecision">` +
     // the mirror ball
-    `<rect x="24.9" y="0" width="0.2" height="1" fill="#cfcdc6"/><circle cx="25" cy="2.6" r="1.8" fill="#aeb6c6"/>` +
+    `<rect x="24.9" y="-2" width="0.2" height="3" fill="#cfcdc6"/><circle cx="25" cy="2.6" r="1.8" fill="#aeb6c6"/>` +
     [[24, 1.8], [25.2, 1.4], [24.6, 2.8], [25.8, 2.4], [25.2, 3.6]]
       .map(([x, y], i) => `<rect x="${x}" y="${y}" width="0.6" height="0.6" fill="#ffffff">${anim('opacity', '0.2;1;0.2', '0.7s', `begin="${(i * 0.14).toFixed(2)}s" ${LOOP}`)}</rect>`)
       .join('') +
@@ -815,23 +848,23 @@ const CLAWD_SWEATING = svg(
 
 /** Pressing Clawd plays these in turn; the power-up runs longer than the rest. */
 const ALL_TRICKS = [...CLAWD_TRICKS, CLAWD_POWER]
-const POWER_MS = 4_500
+const POWER_MS = 12_000
 const trickMs = (count: number) =>
   (count - 1) % ALL_TRICKS.length === ALL_TRICKS.length - 1 ? POWER_MS : CLAWD_TRICK_MS
 
 /** Every reaction, and how to get it: what a right-click on the bar lists. */
 const REACTIONS = [
-  { name: 'Happy', how: 'Just leave him be', art: CLAWD_IDLE },
-  { name: 'Trick', how: 'Click him (he knows 3)', art: CLAWD_TRICKS[1]! },
-  { name: 'Power-up', how: 'Every 4th click, or press Master prompt', art: CLAWD_POWER },
-  { name: 'Working', how: 'Send Claude a task', art: CLAWD_WORKING },
-  { name: 'Waiting', how: 'A step takes over 2 seconds', art: CLAWD_WAITING },
-  { name: 'Taking notes', how: 'Type in the prompt box', art: CLAWD_WRITING },
-  { name: 'Asleep', how: 'Send "sleep" or "gn", or be away 3 minutes', art: CLAWD_ASLEEP },
-  { name: 'Celebrating', how: 'Send "w"', art: CLAWD_W },
-  { name: 'Dancing', how: 'A task over 1 minute finishes', art: CLAWD_DANCING },
-  { name: 'Sad', how: 'A step fails', art: CLAWD_SAD },
-  { name: 'Sweating', how: 'Any ring reaches 90%', art: CLAWD_SWEATING },
+  { mood: 'happy', name: 'Happy', how: 'Just leave him be', art: CLAWD_IDLE },
+  { mood: 'trick', name: 'Trick', how: 'Click him (he knows 3)', art: CLAWD_TRICKS[1]! },
+  { mood: 'power', name: 'Power-up', how: 'Every 4th click, or press Master prompt', art: CLAWD_POWER },
+  { mood: 'working', name: 'Working', how: 'Send Claude a task', art: CLAWD_WORKING },
+  { mood: 'waiting', name: 'Waiting', how: 'A step takes over 2 seconds', art: CLAWD_WAITING },
+  { mood: 'writing', name: 'Taking notes', how: 'Type in the prompt box', art: CLAWD_WRITING },
+  { mood: 'asleep', name: 'Asleep', how: 'Send "sleep" or "gn", or be away 3 minutes', art: CLAWD_ASLEEP },
+  { mood: 'celebrate', name: 'Celebrating', how: 'Send "w"', art: CLAWD_W },
+  { mood: 'dancing', name: 'Dancing', how: 'A task over 1 minute finishes', art: CLAWD_DANCING },
+  { mood: 'sad', name: 'Sad', how: 'A step fails', art: CLAWD_SAD },
+  { mood: 'sweating', name: 'Sweating', how: 'Any ring reaches 90%', art: CLAWD_SWEATING },
 ] as const
 
 /** Backdrops: a full-window place behind the app for each of Clawd's moods, with a tiny Clawd in it. Built once, here. */
@@ -1191,8 +1224,7 @@ const BACKDROPS = {
   sad: { layer: SCENE_SAD, alt: 'A rainy street at night, with Clawd under an umbrella' },
   dancing: { layer: SCENE_DANCING, alt: 'A disco with a mirror ball, sweeping lights and a glowing floor' },
   sweating: { layer: SCENE_SWEATING, alt: 'A volcano spitting lava under a red sky' },
-} as const
-type Mood = keyof typeof BACKDROPS
+} as const satisfies Record<Mood, { layer: string; alt: string }>
 
 /** Each mood in the bar: what it is called, its drawing (a trick's depends on the press) and the terminal's version. */
 const LOOKS: Record<Mood, { says: string; art?: string; glyph: string }> = {
@@ -1223,14 +1255,18 @@ function figure(percent: number | null): string {
 /** Clawd standing still, to try an outfit on. */
 const CLAWD_MODEL = svg(`<g transform="translate(9.5 4.5)">${clawd({ eyes: roundEyes() })}</g>`)
 
+/** Stops the sounds playing now; a new one for those after the last mute. */
+let quiet = new AbortController()
+
 type Sound = 'win' | 'done' | 'sad' | 'trick' | 'power' | 'sleep'
 
 /** Plays one of his sounds, unless you muted him. It runs on a timer, so nothing waits for it to end. */
 async function playSound($: EngineInterface, sound: Sound) {
   if (!(await read($, isSoundOn))) return
+  const { signal } = quiet
   $.clock.after(0, async () => {
     try {
-      await $.audio.play({ asset: `sounds/${sound}.wav` })
+      await $.audio.play({ asset: `sounds/${sound}.wav` }, { signal })
     } catch {
       // no player here: he stays quiet
     }
@@ -1282,6 +1318,10 @@ async function wear($: EngineInterface, id: Outfit) {
 async function toggleSound($: EngineInterface) {
   const isOn = !(await read($, isSoundOn))
   await update($, isSoundOn, () => isOn)
+  if (!isOn) {
+    quiet.abort()
+    quiet = new AbortController()
+  }
   await $.store.set('isSoundOn', isOn)
   await playSound($, 'trick')
 }
@@ -1317,12 +1357,49 @@ async function noteTyping($: EngineInterface) {
   $.clock.after(WRITING_FOR_MS, () => void check())
 }
 
+/** Puts away the reaction picked from the list, for something newer. */
+async function endShow($: EngineInterface) {
+  if ((await read($, clawdShow)).mood !== null) await update($, clawdShow, ({ count }) => ({ count, mood: null }))
+}
+
+/** Ends the dance or the rain. */
+async function endMoment($: EngineInterface) {
+  if ((await read($, clawdMoment)).kind !== null) await update($, clawdMoment, ({ count }) => ({ count, kind: null }))
+}
+
+/** Cuts short whatever he is playing: reactions last a while, and the newest thing you do comes first. */
+async function endReactions($: EngineInterface) {
+  await endShow($)
+  if ((await read($, clawdW)).isActive) await update($, clawdW, ({ count }) => ({ count, isActive: false }))
+  if ((await read($, clawdPress)).isActive) await update($, clawdPress, ({ count }) => ({ count, isActive: false }))
+  await endMoment($)
+}
+
+/** The sounds that belong to a reaction. */
+const SOUND_OF: Partial<Record<Mood, Sound>> = { power: 'power', celebrate: 'win', dancing: 'done', sad: 'sad', asleep: 'sleep' }
+
+/** You clicked a reaction in the list: he plays it, with its backdrop and sound. A click on the one playing stops it. */
+async function showReaction($: EngineInterface, mood: Mood) {
+  if (mood === 'trick') return pokeClawd($, true)
+  const before = await read($, clawdShow)
+  if (before.mood === mood) return endShow($)
+  const count = before.count + 1
+  await update($, clawdShow, () => ({ count, mood }))
+  const sound = SOUND_OF[mood]
+  if (sound) await playSound($, sound)
+  $.clock.after(SHOW_MS, async () => {
+    if ((await read($, clawdShow)).count === count) await endShow($)
+  })
+}
+
 /** Every last press of the round is the power-up. */
 const isPowerPress = (count: number) => (count - 1) % ALL_TRICKS.length === ALL_TRICKS.length - 1
 
-/** You clicked Clawd: he plays his next trick. */
-async function pokeClawd($: EngineInterface) {
-  const count = (await read($, clawdPress)).count + 1
+/** You clicked Clawd: he plays his next trick. From the list it is never the power-up, which has its own place there. */
+async function pokeClawd($: EngineInterface, isFromList = false) {
+  const next = (await read($, clawdPress)).count + 1
+  const count = isFromList && isPowerPress(next) ? next + 1 : next
+  await endReactions($)
   await update($, clawdPress, () => ({ count, isActive: true }))
   await playSound($, isPowerPress(count) ? 'power' : 'trick')
   $.clock.after(trickMs(count), async () => {
@@ -1343,6 +1420,8 @@ async function playMoment($: EngineInterface, kind: 'sad' | 'dancing') {
 
 /** Clawd's mood, for the bar and the backdrop alike: the first of these that holds. */
 async function moodOf($: EngineInterface, isWorking: boolean): Promise<Mood> {
+  const show = (await read($, clawdShow)).mood
+  if (show !== null) return show
   const press = await read($, clawdPress)
   const busy = await read($, isRewriting)
   if ((await read($, clawdW)).isActive) return 'celebrate'
@@ -1390,6 +1469,12 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
+    // a reload drops the timers that end these, so nothing left over may stay on for good
+    await endReactions($)
+    await update($, clawdWaiting, () => false)
+    await update($, clawdWriting, () => false)
+    await update($, isRewriting, () => false)
+    await update($, turnRunning, () => false)
     await refresh($)
     await loadOwnOutfit($)
     await loadChoices($)
@@ -1438,10 +1523,16 @@ export const register: Register = on => {
     await stampActivity($)
     lastEditAt = 0
     await update($, clawdWriting, () => false)
+    // a new message is a new start: he stops dancing or moping over the last one
+    if (!e.isMeta) await endMoment($)
     const napping = !e.command && !e.isMeta && isSleepWord(e.text)
     if ((await read($, clawdNap)) !== napping) await update($, clawdNap, () => napping)
-    if (napping) await playSound($, 'sleep')
+    if (napping) {
+      await endReactions($)
+      await playSound($, 'sleep')
+    }
     if (!e.command && !e.isMeta && isW(e.text)) {
+      await endReactions($)
       const count = (await read($, clawdW)).count + 1
       await update($, clawdW, () => ({ count, isActive: true }))
       await playSound($, 'win')
@@ -1479,6 +1570,8 @@ export const register: Register = on => {
       await update($, turnRunning, () => false)
       const ran = runningTurn?.id === e.turnId ? (await $.clock.now()) - runningTurn.since : 0
       runningTurn = undefined
+      // a step may have failed on the way, or been stopped by you: that is over now
+      if ((await read($, clawdMoment)).kind === 'sad') await endMoment($)
       if (e.reason === 'error') {
         await playMoment($, 'sad')
         await playSound($, 'sad')
@@ -1502,7 +1595,8 @@ export const register: Register = on => {
     try {
       const result = await next(e)
       // a failed step is common and often soon fixed, so it makes no sound
-      if (result.isError) await playMoment($, 'sad')
+      // a step you stopped yourself did not fail
+      if (result.isError && !next.signal.aborted) await playMoment($, 'sad')
       return result
     } finally {
       runningTools.delete(id)
@@ -1599,8 +1693,7 @@ export const register: Register = on => {
               key="clawd-art"
               source={art}
               alt={`Clawd, ${look.says}`}
-              width={72}
-              height={29}
+              {...ART}
             />
           </Box>
         )}
@@ -1609,22 +1702,29 @@ export const register: Register = on => {
 
     const cache = (
       <Text color={isWarm ? 'warning' : 'inactive'}>
-        {isWarm ? `Cache warm · ${minutes}m left` : 'Cache cold'}
+        {isWarm ? `Cache ${minutes}m left` : 'Cache cold'}
       </Text>
     )
-    const master = (
-      <Button
-        key="master"
-        label={busy ? 'Rewriting…' : 'Master prompt'}
-        hotkey="m"
-        variant="primary"
-        onPress={masterPrompt}
-      />
-    )
+    const master =
+      e.surface === 'terminal' || !('Svg' in ui) ? (
+        <Button key="master" label={busy ? 'Rewriting…' : 'Master prompt'} hotkey="m" variant="primary" onPress={masterPrompt} />
+      ) : (
+        <Button key="master" plain label={busy ? 'Rewriting…' : 'Master prompt'} onPress={masterPrompt}>
+          <Box>
+            <ui.Svg source={masterSvg(busy)} alt={busy ? 'Rewriting…' : 'Master prompt'} width={MASTER_WIDTH} height={28} />
+          </Box>
+        </Button>
+      )
     const hasSound = await read($, isSoundOn)
     const sound = (
       <Button key="sound" plain label={hasSound ? 'Mute Clawd' : 'Unmute Clawd'} onPress={() => toggleSound($)}>
-        <Text>{hasSound ? '🔊' : '🔇'}</Text>
+        {e.surface === 'terminal' || !('Svg' in ui) ? (
+          <Text color={hasSound ? undefined : 'inactive'}>{hasSound ? '♪ on' : '♪ off'}</Text>
+        ) : (
+          <Box>
+            <ui.Svg source={speakerSvg(hasSound)} alt={hasSound ? 'Sound on' : 'Sound off'} width={28} height={28} />
+          </Box>
+        )}
       </Button>
     )
     const rings = [ring('ctx', 'Context', s.context), ring('5h', '5h', s.fiveHour), ring('7d', '7d', s.sevenDay)]
@@ -1643,6 +1743,7 @@ export const register: Register = on => {
 
     const { Client, Svg } = $.ui.resolve(e)
     const isGuideOpen = await read($, guideOpen)
+    const playing = (await read($, clawdShow)).mood
     const outfits = await wardrobe($)
     const wearing = await wornArt($)
     return (
@@ -1657,22 +1758,24 @@ export const register: Register = on => {
               {outfits.map(({ id, name, art }) => (
                 <Button key={`wear-${id}`} plain label={`Wear: ${name}`} onPress={() => wear($, id)}>
                   <Box flexDirection="column" alignItems="center">
-                    <Svg source={dress(CLAWD_MODEL, art)} alt={`Clawd wearing: ${name}`} width={72} height={29} />
+                    <Svg source={dress(CLAWD_MODEL, art)} alt={`Clawd wearing: ${name}`} {...ART} />
                     <Text bold={id === worn} dimColor={id !== worn}>{`${id === worn ? '✓ ' : ''}${name}`}</Text>
                   </Box>
                 </Button>
               ))}
             </Box>
-            <Text bold>Clawd's reactions</Text>
+            <Text bold>Clawd's reactions: click one to see it</Text>
             <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
-              {REACTIONS.map(({ name, how, art }) => (
-                <Box key={`reaction-${name}`} flexDirection="row" alignItems="center" gap={1} width={44}>
-                  <Svg source={dress(art, wearing)} alt={`Clawd: ${name}`} width={72} height={29} />
-                  <Box flexDirection="column" flexShrink={1}>
-                    <Text bold>{name}</Text>
-                    <Text dimColor>{how}</Text>
+              {REACTIONS.map(({ mood: shows, name, how, art }) => (
+                <Button key={`play-${shows}`} plain label={`Play: ${name}`} onPress={() => showReaction($, shows)}>
+                  <Box flexDirection="row" alignItems="center" gap={1} width={44}>
+                    <Svg source={dress(art, wearing)} alt={`Clawd: ${name}`} {...ART} />
+                    <Box flexDirection="column" flexShrink={1}>
+                      <Text bold>{name}</Text>
+                      <Text dimColor>{shows === playing ? '▶ Playing, click to stop' : how}</Text>
+                    </Box>
                   </Box>
-                </Box>
+                </Button>
               ))}
             </Box>
           </Box>
@@ -1685,14 +1788,16 @@ export const register: Register = on => {
               <Client key="over-rings" module="./right-click.tsx" props={null} width="100%" height="100%" />
             </Box>
           </Box>
-          <Box position="relative">
-            {clawd}
-            <Box position="absolute" top={0} left={0} right={0} bottom={0}>
-              <Client key="over-clawd" module="./right-click.tsx" props={null} width="100%" height="100%" />
+          <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
+            <Box position="relative">
+              {clawd}
+              <Box position="absolute" top={0} left={0} right={0} bottom={0}>
+                <Client key="over-clawd" module="./right-click.tsx" props={null} width="100%" height="100%" />
+              </Box>
             </Box>
+            {sound}
+            {master}
           </Box>
-          {sound}
-          {master}
         </Box>
       </Box>
     )

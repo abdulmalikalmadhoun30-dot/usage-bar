@@ -6,7 +6,7 @@ A mod for Claude Code that puts a small bar above the prompt: how much you have 
 
 - **Usage rings** for your context window, your 5-hour limit and your 7-day limit. They turn from green to amber at 50% and red at 80%.
 - **Prompt cache**: whether it is warm, and how many minutes are left.
-- **Master prompt** (hotkey `M`): rewrites the draft in your prompt box with Opus, so it is clearer and more ambitious. It only replaces the draft; you decide whether to send it. Each rewrite is a model call, so it uses some of your usage.
+- **Master prompt** (hotkey `M` in a terminal): rewrites the draft in your prompt box with Opus, so it is clearer and more ambitious. It only replaces the draft; you decide whether to send it. Each rewrite is a model call, so it uses some of your usage.
 - **Clawd**, who has moods.
 
 ## Clawd's moods
@@ -24,7 +24,7 @@ A mod for Claude Code that puts a small bar above the prompt: how much you have 
 | A step or a reply fails | is sad, under his own raincloud |
 | Any ring reaches 90% | sweats (when nothing else is going on) |
 
-In the desktop app, right-click the bar to dress him and to see all of his reactions and how to get each one. Right-click again, or press Close, to put the list away.
+In the desktop app, right-click the bar to dress him and to see all of his reactions and how to get each one. Click one in the list and he plays it for 20 seconds, with its backdrop and sound; click it again to stop. Right-click again, or press Close, to put the list away.
 
 He also powers up while Master prompt is rewriting your draft. Words like "sleep" and "w" are still sent to Claude as normal messages.
 
@@ -36,7 +36,7 @@ To give him one only you have, put `own/outfit.json` in the mod's folder: `{ "na
 
 ## Sounds
 
-Clawd makes a small sound when you press him, when he powers up, when you send "w" or "gn", when a task that took over a minute finishes, and when a whole reply fails. Press the speaker in the bar to mute him in every chat. They play on a Mac; a Linux or Windows terminal stays quiet.
+Clawd makes a small sound when you press him, when he powers up, when you send "w" or "gn", when a task that took over a minute finishes, and when a whole reply fails. Press the speaker in the bar to mute him in every chat; chats that are already open follow within 30 seconds. They play on a Mac; a Linux or Windows terminal stays quiet.
 
 The sounds are made from scratch by `tools/make-sounds.py`.
 
@@ -66,7 +66,7 @@ In the desktop app, where `/plugin` does not run: click **+** next to the prompt
 
 ## Version
 
-Built and tested on Claude Code 2.1.341. Older versions may not work: 2.1.302 refuses the Clawd button.
+Built and tested on Claude Code 2.1.345. Older versions may not work: 2.1.302 refuses the Clawd button.
 
 ## Unofficial
 

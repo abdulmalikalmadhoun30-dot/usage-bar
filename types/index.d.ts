@@ -1,3 +1,8 @@
+/** Everything Clawd can be up to. */
+export type Mood =
+  | 'happy' | 'trick' | 'working' | 'waiting' | 'writing' | 'asleep'
+  | 'power' | 'celebrate' | 'sad' | 'dancing' | 'sweating'
+
 /** What Clawd can wear. */
 export type Outfit = 'none' | 'crown' | 'shades' | 'wizard' | 'santa' | 'cowboy' | 'pirate' | 'headphones' | 'own'
 
@@ -35,6 +40,8 @@ declare module 'claude-code' {
       clawdWaiting: boolean
       /** The short reaction playing, if any, and how many have played. */
       clawdMoment: { count: number; kind: 'sad' | 'dancing' | null }
+      /** The reaction picked from the list and playing now, if any, and how many have played. */
+      clawdShow: { count: number; mood: Mood | null }
       /** When you last did something, in $.clock.now() ms; 0 before the first. */
       lastActive: number
       /** W celebrations so far, and whether one is playing. */
