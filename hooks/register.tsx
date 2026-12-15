@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionMeasureInput, SessionUsage } from 'claude-code'
 
-import type { Mood, Outfit, Snapshot } from '../types'
+import type { GuideTab, Mood, Outfit, Snapshot } from '../types'
 
 const snapshot = atom({ plugin: 'usage-bar', key: 'snapshot' } as const, null)
 const now = atom({ plugin: 'usage-bar', key: 'now' } as const, 0)
@@ -10,6 +10,8 @@ const clawdPress = atom({ plugin: 'usage-bar', key: 'clawdPress' } as const, { c
 
 /** Whether the list of Clawd's reactions is open over the bar. */
 const guideOpen = atom({ plugin: 'usage-bar', key: 'guideOpen' } as const, false)
+/** Which part of it shows. The parts are short enough to fit without scrolling, which the band does badly. */
+const guideTab = atom({ plugin: 'usage-bar', key: 'guideTab' } as const, 'you')
 
 /** What Clawd wears, and whether his sounds play: your choices, kept across chats in the store. */
 const outfit = atom({ plugin: 'usage-bar', key: 'outfit' } as const, 'none')
@@ -135,6 +137,16 @@ const keySvg = (width: number, isLit: boolean, inner: string) =>
   `${inner}</svg>`
 const KEY_INK = '#f4f1ec'
 const KEY_DIM = '#a5a0a8'
+
+/** The list's tabs and its Close. */
+const wordSvg = (word: string, width: number, isLit: boolean) =>
+  keySvg(width, isLit,
+    `<text x="${width / 2}" y="18.500" text-anchor="middle" font-family="-apple-system, system-ui, sans-serif" font-size="13" font-weight="500" fill="${isLit ? KEY_INK : KEY_DIM}">${word}</text>`)
+const GUIDE_TABS: readonly { id: GuideTab; name: string; width: number }[] = [
+  { id: 'outfits', name: 'Outfits', width: 70 },
+  { id: 'you', name: 'Reactions to you', width: 126 },
+  { id: 'claude', name: 'Reactions to Claude', width: 146 },
+]
 
 /** The mute button: a speaker with sound waves, or dimmed and crossed out in red. */
 const speakerSvg = (isOn: boolean) => {
@@ -854,17 +866,17 @@ const trickMs = (count: number) =>
 
 /** Every reaction, and how to get it: what a right-click on the bar lists. */
 const REACTIONS = [
-  { mood: 'happy', name: 'Happy', how: 'Just leave him be', art: CLAWD_IDLE },
-  { mood: 'trick', name: 'Trick', how: 'Click him (he knows 3)', art: CLAWD_TRICKS[1]! },
-  { mood: 'power', name: 'Power-up', how: 'Every 4th click, or press Master prompt', art: CLAWD_POWER },
-  { mood: 'working', name: 'Working', how: 'Send Claude a task', art: CLAWD_WORKING },
-  { mood: 'waiting', name: 'Waiting', how: 'A step takes over 2 seconds', art: CLAWD_WAITING },
-  { mood: 'writing', name: 'Taking notes', how: 'Type in the prompt box', art: CLAWD_WRITING },
-  { mood: 'asleep', name: 'Asleep', how: 'Send "sleep" or "gn", or be away 3 minutes', art: CLAWD_ASLEEP },
-  { mood: 'celebrate', name: 'Celebrating', how: 'Send "w"', art: CLAWD_W },
-  { mood: 'dancing', name: 'Dancing', how: 'A task over 1 minute finishes', art: CLAWD_DANCING },
-  { mood: 'sad', name: 'Sad', how: 'A step fails', art: CLAWD_SAD },
-  { mood: 'sweating', name: 'Sweating', how: 'Any ring reaches 90%', art: CLAWD_SWEATING },
+  { to: 'you', mood: 'happy', name: 'Happy', how: 'Just leave him be', art: CLAWD_IDLE },
+  { to: 'you', mood: 'trick', name: 'Trick', how: 'Click him (he knows 3)', art: CLAWD_TRICKS[1]! },
+  { to: 'you', mood: 'power', name: 'Power-up', how: 'Every 4th click, or Master prompt', art: CLAWD_POWER },
+  { to: 'claude', mood: 'working', name: 'Working', how: 'Send Claude a task', art: CLAWD_WORKING },
+  { to: 'claude', mood: 'waiting', name: 'Waiting', how: 'A step takes over 2 seconds', art: CLAWD_WAITING },
+  { to: 'you', mood: 'writing', name: 'Taking notes', how: 'Type in the prompt box', art: CLAWD_WRITING },
+  { to: 'you', mood: 'asleep', name: 'Asleep', how: 'Send "gn", or be away 3 min', art: CLAWD_ASLEEP },
+  { to: 'you', mood: 'celebrate', name: 'Celebrating', how: 'Send "w"', art: CLAWD_W },
+  { to: 'claude', mood: 'dancing', name: 'Dancing', how: 'A task over 1 min finishes', art: CLAWD_DANCING },
+  { to: 'claude', mood: 'sad', name: 'Sad', how: 'A step fails', art: CLAWD_SAD },
+  { to: 'claude', mood: 'sweating', name: 'Sweating', how: 'Any ring reaches 90%', art: CLAWD_SWEATING },
 ] as const
 
 /** Backdrops: a full-window place behind the app for each of Clawd's moods, with a tiny Clawd in it. Built once, here. */
@@ -1743,6 +1755,7 @@ export const register: Register = on => {
 
     const { Client, Svg } = $.ui.resolve(e)
     const isGuideOpen = await read($, guideOpen)
+    const tab = await read($, guideTab)
     const playing = (await read($, clawdShow)).mood
     const outfits = await wardrobe($)
     const wearing = await wornArt($)
@@ -1750,33 +1763,47 @@ export const register: Register = on => {
       <Box flexDirection="column" gap={1}>
         {isGuideOpen && (
           <Box key="guide" flexDirection="column" gap={1}>
-            <Box flexDirection="row" alignItems="center" justifyContent="space-between">
-              <Text bold>Clawd's outfits</Text>
-              <Button key="close-guide" label="Close" onPress={() => update($, guideOpen, () => false)} />
-            </Box>
-            <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
-              {outfits.map(({ id, name, art }) => (
-                <Button key={`wear-${id}`} plain label={`Wear: ${name}`} onPress={() => wear($, id)}>
-                  <Box flexDirection="column" alignItems="center">
-                    <Svg source={dress(CLAWD_MODEL, art)} alt={`Clawd wearing: ${name}`} {...ART} />
-                    <Text bold={id === worn} dimColor={id !== worn}>{`${id === worn ? '✓ ' : ''}${name}`}</Text>
-                  </Box>
-                </Button>
-              ))}
-            </Box>
-            <Text bold>Clawd's reactions: click one to see it</Text>
-            <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
-              {REACTIONS.map(({ mood: shows, name, how, art }) => (
-                <Button key={`play-${shows}`} plain label={`Play: ${name}`} onPress={() => showReaction($, shows)}>
-                  <Box flexDirection="row" alignItems="center" gap={1} width={44}>
-                    <Svg source={dress(art, wearing)} alt={`Clawd: ${name}`} {...ART} />
-                    <Box flexDirection="column" flexShrink={1}>
-                      <Text bold>{name}</Text>
-                      <Text dimColor>{shows === playing ? '▶ Playing, click to stop' : how}</Text>
+            {tab === 'outfits' ? (
+              <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
+                {outfits.map(({ id, name, art }) => (
+                  <Button key={`wear-${id}`} plain label={`Wear: ${name}`} onPress={() => wear($, id)}>
+                    <Box flexDirection="column" alignItems="center">
+                      <Svg source={dress(CLAWD_MODEL, art)} alt={`Clawd wearing: ${name}`} {...ART} />
+                      <Text bold={id === worn} dimColor={id !== worn}>{`${id === worn ? '✓ ' : ''}${name}`}</Text>
                     </Box>
+                  </Button>
+                ))}
+              </Box>
+            ) : (
+              <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
+                {REACTIONS.filter(({ to }) => to === tab).map(({ mood: shows, name, how, art }) => (
+                  <Button key={`play-${shows}`} plain label={`Play: ${name}`} onPress={() => showReaction($, shows)}>
+                    <Box flexDirection="row" alignItems="center" gap={1} width={25}>
+                      <Svg source={dress(art, wearing)} alt={`Clawd: ${name}`} {...ART} />
+                      <Box flexDirection="column" flexShrink={1}>
+                        <Text bold>{name}</Text>
+                        <Text dimColor>{shows === playing ? '▶ Click to stop' : how}</Text>
+                      </Box>
+                    </Box>
+                  </Button>
+                ))}
+              </Box>
+            )}
+            {/* next to the bar, so it stays put whatever the height of what is above */}
+            <Box flexDirection="row" alignItems="center" gap={1}>
+              {GUIDE_TABS.map(({ id, name, width }) => (
+                <Button key={`tab-${id}`} plain label={name} onPress={() => update($, guideTab, () => id)}>
+                  <Box>
+                    <Svg source={wordSvg(name, width, id === tab)} alt={name} width={width} height={28} />
                   </Box>
                 </Button>
               ))}
+              <Box flexGrow={1} />
+              <Button key="close-guide" plain label="Close" onPress={() => update($, guideOpen, () => false)}>
+                <Box>
+                  <Svg source={wordSvg('Close', 60, true)} alt="Close" width={60} height={28} />
+                </Box>
+              </Button>
             </Box>
           </Box>
         )}

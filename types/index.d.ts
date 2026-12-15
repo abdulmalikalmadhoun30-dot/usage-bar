@@ -1,3 +1,6 @@
+/** The parts of the list a right-click opens. */
+export type GuideTab = 'outfits' | 'you' | 'claude'
+
 /** Everything Clawd can be up to. */
 export type Mood =
   | 'happy' | 'trick' | 'working' | 'waiting' | 'writing' | 'asleep'
@@ -30,6 +33,8 @@ declare module 'claude-code' {
       clawdPress: { count: number; isActive: boolean }
       /** Whether the list of Clawd's reactions is open. */
       guideOpen: boolean
+      /** Which part of that list shows. */
+      guideTab: GuideTab
       /** What Clawd wears. */
       outfit: Outfit
       /** The outfit only you have, if you made one. */

@@ -24,7 +24,7 @@ A mod for Claude Code that puts a small bar above the prompt: how much you have 
 | A step or a reply fails | is sad, under his own raincloud |
 | Any ring reaches 90% | sweats (when nothing else is going on) |
 
-In the desktop app, right-click the bar to dress him and to see all of his reactions and how to get each one. Click one in the list and he plays it for 20 seconds, with its backdrop and sound; click it again to stop. Right-click again, or press Close, to put the list away.
+In the desktop app, right-click the bar to dress him and to see all of his reactions and how to get each one. Click one in the list and he plays it for 20 seconds, with its backdrop and sound; click it again to stop. The list has three tabs: outfits, reactions to you and reactions to Claude. Right-click again, or press Close, to put the list away.
 
 He also powers up while Master prompt is rewriting your draft. Words like "sleep" and "w" are still sent to Claude as normal messages.
 

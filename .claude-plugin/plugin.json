@@ -1,6 +1,6 @@
 {
   "name": "usage-bar",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "A bar above the prompt: context, 5-hour and 7-day usage rings, prompt-cache warmth, a Master prompt button that rewrites your draft, and Clawd, an animated pixel buddy whose moods change the backdrop behind the whole window.",
   "types": "./types/index.d.ts"
 }

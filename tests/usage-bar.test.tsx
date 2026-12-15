@@ -336,21 +336,29 @@ test('a right-click on the bar lists every reaction and how to get it, and a lef
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   const shows = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  const isOpen = async () => (await ui.find({ type: 'Button', key: 'close-guide' })) !== undefined
 
-  expect(await shows(/reactions/)).toBe(false)
+  expect(await isOpen()).toBe(false)
   for (const sheet of ['over-rings', 'over-clawd']) {
     await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: sheet })
-    for (const name of ['Happy', 'Trick', 'Power-up', 'Working', 'Waiting', 'Taking notes', 'Asleep', 'Celebrating', 'Dancing', 'Sad', 'Sweating']) {
-      expect(await shows(new RegExp(`^${name}$`))).toBe(true)
+    for (const [tab, names] of [
+      ['claude', ['Working', 'Waiting', 'Dancing', 'Sad', 'Sweating']],
+      ['outfits', ['✓ Nothing', 'Crown', 'Headphones']],
+      ['you', ['Happy', 'Trick', 'Power-up', 'Taking notes', 'Asleep', 'Celebrating']],
+    ] as const) {
+      await ui.press({ key: `tab-${tab}` })
+      for (const name of names) expect(await shows(new RegExp(`^${name}$`))).toBe(true)
+      // whichever part shows, the way out is there
+      expect(await isOpen()).toBe(true)
     }
     expect(await shows(/Send "w"/)).toBe(true)
     await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: sheet })
-    expect(await shows(/reactions/)).toBe(false)
+    expect(await isOpen()).toBe(false)
   }
 
   await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: 'over-rings' })
   await ui.press({ key: 'close-guide' })
-  expect(await shows(/reactions/)).toBe(false)
+  expect(await isOpen()).toBe(false)
 
   await ui.pointer({ type: 'down', button: 'left', x: 1, y: 0, in: 'over-clawd' })
   expect((await ui.find({ type: 'Button', key: 'clawd' }))?.props.label).toBe('Clawd, doing a trick')
@@ -445,6 +453,7 @@ test('an outfit you pick is worn in the bar, the list and the backdrop, and kept
   expect(await behind()).not.toMatch(/worn/)
 
   await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: 'over-rings' })
+  await ui.press({ key: 'tab-outfits' })
   await ui.press({ key: 'wear-crown' })
   expect(await ui.find({ type: 'Text', text: /^✓ Crown$/ })).toBeTruthy()
   expect(await bar()).toMatch(GOLD)
@@ -521,6 +530,7 @@ test('an outfit of your own joins the list and is worn like the rest', async ($,
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: 'over-rings' })
+  await ui.press({ key: 'tab-outfits' })
   await ui.press({ key: 'wear-own' })
   expect(await ui.find({ type: 'Text', text: /^✓ Mine$/ })).toBeTruthy()
   expect(kept.get('outfit')).toBe('own')
@@ -563,6 +573,7 @@ test('clicking a reaction in the list plays it in the bar, the backdrop and the 
     ['asleep', /asleep/, /night sky/, 'sleep'],
     ['happy', /happy/, /sunset/, ''],
   ] as const) {
+    await ui.press({ key: `tab-${['happy', 'power', 'writing', 'asleep', 'celebrate'].includes(key) ? 'you' : 'claude'}` })
     await ui.press({ key: `play-${key}` })
     await clock.advance(2_000)
     expect(await mood()).toMatch(says)
@@ -571,10 +582,11 @@ test('clicking a reaction in the list plays it in the bar, the backdrop and the 
   }
 
   // the rain stays a good while, then Clawd goes back to what he was doing
+  await ui.press({ key: 'tab-claude' })
   await ui.press({ key: 'play-sad' })
   await clock.advance(18_000)
   expect(await mood()).toMatch(/sad/)
-  expect(await ui.find({ type: 'Text', text: /Playing/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Click to stop/ })).toBeTruthy()
   await clock.advance(3_000)
   expect(await mood()).toMatch(/working/)
 
@@ -586,6 +598,7 @@ test('clicking a reaction in the list plays it in the bar, the backdrop and the 
   await $.prompt.submit({ text: 'w' } as never)
   expect(await mood()).toMatch(/celebrating/)
   await clock.advance(16_000)
+  await ui.press({ key: 'tab-you' })
   for (let i = 0; i < 5; i++) {
     await ui.press({ key: 'play-trick' })
     expect(await mood()).toBe('Clawd, doing a trick')
