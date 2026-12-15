@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionMeasureInput, SessionUsage } from 'claude-code'
 
-import type { Snapshot } from '../types'
+import type { Outfit, Snapshot } from '../types'
 
 const snapshot = atom({ plugin: 'usage-bar', key: 'snapshot' } as const, null)
 const now = atom({ plugin: 'usage-bar', key: 'now' } as const, 0)
@@ -10,6 +10,11 @@ const clawdPress = atom({ plugin: 'usage-bar', key: 'clawdPress' } as const, { c
 
 /** Whether the list of Clawd's reactions is open over the bar. */
 const guideOpen = atom({ plugin: 'usage-bar', key: 'guideOpen' } as const, false)
+
+/** What Clawd wears, and whether his sounds play: your choices, kept across chats in the store. */
+const outfit = atom({ plugin: 'usage-bar', key: 'outfit' } as const, 'none')
+const ownOutfit = atom({ plugin: 'usage-bar', key: 'ownOutfit' } as const, null)
+const isSoundOn = atom({ plugin: 'usage-bar', key: 'isSoundOn' } as const, true)
 
 const clawdWaiting = atom({ plugin: 'usage-bar', key: 'clawdWaiting' } as const, false)
 
@@ -157,13 +162,75 @@ const walkingLegs =
   rect(8, 5, 1, 2, CLAWD, anim('height', '1;2;1', '0.45s'))
 const standingLegs = [2, 4, 6, 8].map(x => rect(x, 5, 1, 2, CLAWD)).join('')
 
-/** Clawd on his 11 x 7 grid: body, arms, eyes and legs. */
-const clawd = (o: { eyes: string; armL?: string; armR?: string; armY?: number; legs?: string }) =>
+/** Where a drawing takes Clawd's outfit: `dress` puts it here, on his 11 x 7 grid or on the backdrops' small one. */
+const WORN = '<!--worn-->'
+const WORN_TINY = '<!--worn-tiny-->'
+
+/** What he can wear, drawn on his 11 x 7 grid, where his head spans 1 to 10 and its top is 0. */
+const OUTFITS: Record<Exclude<Outfit, 'own'>, { name: string; art: string }> = {
+  none: { name: 'Nothing', art: '' },
+  crown: {
+    name: 'Crown',
+    art:
+      `<path d="M2 0.3 L1.6 -2.4 L3.6 -1.1 L5.5 -3 L7.4 -1.1 L9.4 -2.4 L9 0.3 Z" fill="#f5c542"/><rect x="2" y="-0.4" width="7" height="0.7" fill="#d99a1c"/>` +
+      `<circle cx="1.6" cy="-2.4" r="0.4" fill="#ffe58a"/><circle cx="5.5" cy="-3" r="0.45" fill="#ffe58a"/><circle cx="9.4" cy="-2.4" r="0.4" fill="#ffe58a"/>` +
+      `<circle cx="5.5" cy="-0.9" r="0.5" fill="#e5484d"/><circle cx="3.4" cy="-0.5" r="0.35" fill="#4a9eff"/><circle cx="7.6" cy="-0.5" r="0.35" fill="#4a9eff"/>`,
+  },
+  shades: {
+    name: 'Sunglasses',
+    art:
+      `<path d="M1 1 H10 V1.6 H9.2 V2.6 Q9.200 3.300 8.500 3.300 H6.700 Q6 3.300 6 2.600 V1.700 H5 V2.600 Q5 3.300 4.300 3.300 H2.500 Q1.800 3.300 1.800 2.600 V1.600 H1 Z" fill="#15141a"/>` +
+      `<path d="M2.400 2.700 L3.400 1.500 H4 L3 2.700 Z M6.600 2.700 L7.600 1.500 H8.200 L7.200 2.700 Z" fill="#8fc2ff" opacity="0.8"/>`,
+  },
+  wizard: {
+    name: 'Wizard hat',
+    art:
+      `<path d="M2.400 -0.200 L4.600 -3 Q5.600 -4 7.800 -3.300 Q6.900 -3 7.100 -2.400 L8.600 -0.200 Z" fill="#5b3fb5"/><ellipse cx="5.500" cy="0" rx="5.400" ry="0.650" fill="#472f94"/>` +
+      `<path d="M2.700 -0.600 H8.300 L8 -1.100 H3.100 Z" fill="#f5c542"/>` +
+      `<g fill="#ffe58a"><circle cx="5.200" cy="-2.300" r="0.350">${anim('opacity', '1;0.2;1', '1.4s')}</circle><circle cx="6.700" cy="-1.600" r="0.300">${anim('opacity', '0.2;1;0.2', '1.4s')}</circle></g>`,
+  },
+  santa: {
+    name: 'Santa hat',
+    art:
+      `<path d="M1.800 0 Q3 -3.400 6.400 -3 Q9.800 -2.600 10.700 0.500 L9.700 0.800 Q9 -0.800 8.600 -0.300 L8.800 0 Z" fill="#d6333a"/>` +
+      `<rect x="1.200" y="-0.500" width="8" height="1" rx="0.500" fill="#f6f4ee"/><circle cx="10.400" cy="1" r="0.750" fill="#f6f4ee"/>`,
+  },
+  cowboy: {
+    name: 'Cowboy hat',
+    art:
+      `<path d="M2.900 -0.300 Q2.900 -3 4.200 -2.900 Q5.500 -2.200 6.800 -2.900 Q8.100 -3 8.100 -0.300 Z" fill="#8a5a2f"/><rect x="2.850" y="-0.950" width="5.300" height="0.600" fill="#3d2412"/>` +
+      `<path d="M-0.600 -1.300 Q0.800 -0.100 5.500 -0.400 Q10.200 -0.100 11.600 -1.300 Q10.800 0.700 5.500 0.600 Q0.200 0.700 -0.600 -1.300 Z" fill="#a06c3b"/>`,
+  },
+  pirate: {
+    name: 'Pirate hat',
+    art:
+      `<path d="M0.200 0.300 Q0.400 -1.600 2.200 -1.700 Q3.400 -3.400 5.500 -3.400 Q7.600 -3.400 8.800 -1.700 Q10.600 -1.600 10.800 0.300 Q5.500 -0.900 0.200 0.300 Z" fill="#1d1b24" stroke="#f5c542" stroke-width="0.250"/>` +
+      `<g fill="#f6f4ee"><circle cx="5.500" cy="-2" r="0.750"/><rect x="5.050" y="-1.600" width="0.900" height="0.600"/></g><circle cx="5.200" cy="-2" r="0.200" fill="#1d1b24"/><circle cx="5.800" cy="-2" r="0.200" fill="#1d1b24"/>`,
+  },
+  headphones: {
+    name: 'Headphones',
+    art:
+      `<path d="M0.900 1.800 V0.600 Q0.900 -1.300 5.500 -1.300 Q10.100 -1.300 10.100 0.600 V1.800" fill="none" stroke="#d9dce6" stroke-width="0.800"/>` +
+      `<rect x="-0.100" y="0.900" width="1.800" height="2.600" rx="0.600" fill="#4a9eff"/><rect x="9.300" y="0.900" width="1.800" height="2.600" rx="0.600" fill="#4a9eff"/>` +
+      `<rect x="1.200" y="1.200" width="0.500" height="2" fill="#2b2a33"/><rect x="9.300" y="1.200" width="0.500" height="2" fill="#2b2a33"/>`,
+  },
+}
+const OUTFIT_IDS = Object.keys(OUTFITS) as (keyof typeof OUTFITS)[]
+
+/** A drawing or a scene with Clawd wearing `art` wherever he is in it. */
+const dress = (picture: string, art: string) =>
+  picture
+    .replaceAll(WORN, art && `<g shape-rendering="geometricPrecision">${art}</g>`)
+    .replaceAll(WORN_TINY, art && `<g transform="translate(0 -7) scale(0.890) translate(-5.500 0)">${art}</g>`)
+
+/** Clawd on his 11 x 7 grid: body, arms, eyes, legs and what he wears. */
+const clawd = (o: { eyes: string; armL?: string; armR?: string; armY?: number; legs?: string; isBare?: boolean }) =>
   rect(1, 0, 9, 5, CLAWD) +
   rect(0, o.armY ?? 2, 1, 2, CLAWD, o.armL ?? '') +
   rect(10, o.armY ?? 2, 1, 2, CLAWD, o.armR ?? '') +
   o.eyes +
-  (o.legs ?? standingLegs)
+  (o.legs ?? standingLegs) +
+  (o.isBare ? '' : WORN)
 
 const heart = (x: number, y: number, fill = '#e5484d') =>
   `<g transform="translate(${x} ${y}) scale(0.6)">` +
@@ -380,6 +447,8 @@ const CLAWD_ASLEEP = svg(
         clawd({
           eyes: rect(2.6, 2.3, 1.7, 0.35, CLAWD_EYE) + rect(6.6, 2.3, 1.7, 0.35, CLAWD_EYE),
           armY: 3,
+          // in bed he wears his nightcap
+          isBare: true,
         }) +
         `<g shape-rendering="geometricPrecision">` +
         // the nightcap, drooping over to one side, with a pompom
@@ -489,6 +558,7 @@ const CLAWD_POWER = svg(
         `<polyline points="9.4,4.4 8.6,3.6 9.0,3.0 8.1,2.4" fill="none" stroke="#e8fbff" stroke-width="0.18">` +
         `<animate attributeName="opacity" values="0.2;1;0.2" dur="0.35s" ${LOOP}/></polyline>` +
         [2, 4, 6, 8].map(x => rect(x, 5, 1, 2, '#6cc0ff')).join('') +
+        WORN +
         `</g>` +
         `</g>`,
     ) +
@@ -855,7 +925,7 @@ const star = (x: number, y: number, size: number, fill: string, cls: string) =>
   `</g></g>`
 /** Clawd, small and far away, standing with his feet at x, y. */
 const tiny = (x: number, y: number, s: number, fill: string, eyes: string, cls = '') =>
-  `<g transform="translate(${x} ${y}) scale(${s})"><g class="a ${cls}"><path d="M-4 -7H4V-5H5.500V-3.500H4V-2H3V0H2V-2H1V0H0.300V-2H-0.300V0H-1V-2H-2V0H-3V-2H-4V-3.500H-5.500V-5H-4Z" fill="${fill}"/>${eyes}</g></g>`
+  `<g transform="translate(${x} ${y}) scale(${s})"><g class="a ${cls}"><path d="M-4 -7H4V-5H5.500V-3.500H4V-2H3V0H2V-2H1V0H0.300V-2H-0.300V0H-1V-2H-2V0H-3V-2H-4V-3.500H-5.500V-5H-4Z" fill="${fill}"/>${eyes}${WORN_TINY}</g></g>`
 const eyesOpen = '<path d="M-2.500 -5.500h1v1.500h-1zM1.500 -5.500h1v1.500h-1z" fill="#1f1e1d"/>'
 const eyesShut = '<path d="M-2.800 -4.600h1.600v.5h-1.600zM1.200 -4.600h1.600v.5h-1.600z" fill="#1f1e1d"/>'
 const BOB = '.bob{animation:bob 2.4s ease-in-out infinite alternate}@keyframes bob{from{transform:translateY(0)}to{transform:translateY(-0.800px)}}'
@@ -1150,6 +1220,72 @@ function figure(percent: number | null): string {
   return percent === null ? '–' : `${Math.round(percent)}%`
 }
 
+/** Clawd standing still, to try an outfit on. */
+const CLAWD_MODEL = svg(`<g transform="translate(9.5 4.5)">${clawd({ eyes: roundEyes() })}</g>`)
+
+type Sound = 'win' | 'done' | 'sad' | 'trick' | 'power' | 'sleep'
+
+/** Plays one of his sounds, unless you muted him. It runs on a timer, so nothing waits for it to end. */
+async function playSound($: EngineInterface, sound: Sound) {
+  if (!(await read($, isSoundOn))) return
+  $.clock.after(0, async () => {
+    try {
+      await $.audio.play({ asset: `sounds/${sound}.wav` })
+    } catch {
+      // no player here: he stays quiet
+    }
+  })
+}
+
+/** The outfits to choose from: everyone's, then your own if there is one. */
+async function wardrobe($: EngineInterface): Promise<{ id: Outfit; name: string; art: string }[]> {
+  const own = await read($, ownOutfit)
+  return [...OUTFIT_IDS.map(id => ({ id, ...OUTFITS[id] })), ...(own ? [{ id: 'own' as const, ...own }] : [])]
+}
+
+/** The drawing of what he wears now. */
+async function wornArt($: EngineInterface): Promise<string> {
+  const id = await read($, outfit)
+  return (await wardrobe($)).find(o => o.id === id)?.art ?? ''
+}
+
+/** Reads the outfit you made for yourself; most people have none. */
+async function loadOwnOutfit($: EngineInterface) {
+  let own = null
+  try {
+    const { name, art } = JSON.parse(await $.fs.read(`${$.plugin.root}/own/outfit.json`))
+    if (typeof name === 'string' && typeof art === 'string') own = { name, art }
+  } catch {
+    // no outfit of your own
+  }
+  await update($, ownOutfit, () => own)
+}
+
+/** Takes up the outfit and the sound setting you last chose, in this chat or another. */
+async function loadChoices($: EngineInterface) {
+  try {
+    const worn = await $.store.get('outfit')
+    const id = (await wardrobe($)).find(o => o.id === worn)?.id ?? 'none'
+    if ((await read($, outfit)) !== id) await update($, outfit, () => id)
+    const isOn = (await $.store.get('isSoundOn')) !== false
+    if ((await read($, isSoundOn)) !== isOn) await update($, isSoundOn, () => isOn)
+  } catch {
+    // the store cannot be read now: what he has on stays on
+  }
+}
+
+async function wear($: EngineInterface, id: Outfit) {
+  await update($, outfit, () => id)
+  await $.store.set('outfit', id)
+}
+
+async function toggleSound($: EngineInterface) {
+  const isOn = !(await read($, isSoundOn))
+  await update($, isSoundOn, () => isOn)
+  await $.store.set('isSoundOn', isOn)
+  await playSound($, 'trick')
+}
+
 let tick: { cancel: () => void } | undefined
 
 async function refresh($: EngineInterface) {
@@ -1181,10 +1317,14 @@ async function noteTyping($: EngineInterface) {
   $.clock.after(WRITING_FOR_MS, () => void check())
 }
 
+/** Every last press of the round is the power-up. */
+const isPowerPress = (count: number) => (count - 1) % ALL_TRICKS.length === ALL_TRICKS.length - 1
+
 /** You clicked Clawd: he plays his next trick. */
 async function pokeClawd($: EngineInterface) {
   const count = (await read($, clawdPress)).count + 1
   await update($, clawdPress, () => ({ count, isActive: true }))
+  await playSound($, isPowerPress(count) ? 'power' : 'trick')
   $.clock.after(trickMs(count), async () => {
     if ((await read($, clawdPress)).count === count) {
       await update($, clawdPress, () => ({ count, isActive: false }))
@@ -1206,7 +1346,7 @@ async function moodOf($: EngineInterface, isWorking: boolean): Promise<Mood> {
   const press = await read($, clawdPress)
   const busy = await read($, isRewriting)
   if ((await read($, clawdW)).isActive) return 'celebrate'
-  const isPowerTrick = press.isActive && (press.count - 1) % ALL_TRICKS.length === ALL_TRICKS.length - 1
+  const isPowerTrick = press.isActive && isPowerPress(press.count)
   if (isPowerTrick || (!press.isActive && busy)) return 'power'
   if (press.isActive) return 'trick'
   if (await read($, clawdNap)) return 'asleep'
@@ -1251,6 +1391,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     await refresh($)
+    await loadOwnOutfit($)
+    await loadChoices($)
     lastStamp = 0
     await stampActivity($)
     // the backdrop behind the whole window follows Clawd's mood; its scenes are made for dark mode
@@ -1260,7 +1402,10 @@ export const register: Register = on => {
       // a host with no themes: the bar works on without the backdrop
     }
     tick?.cancel()
-    tick = $.clock.every(TICK_MS, () => void refresh($))
+    tick = $.clock.every(TICK_MS, async () => {
+      await refresh($)
+      await loadChoices($)
+    })
     return result
   })
 
@@ -1295,9 +1440,11 @@ export const register: Register = on => {
     await update($, clawdWriting, () => false)
     const napping = !e.command && !e.isMeta && isSleepWord(e.text)
     if ((await read($, clawdNap)) !== napping) await update($, clawdNap, () => napping)
+    if (napping) await playSound($, 'sleep')
     if (!e.command && !e.isMeta && isW(e.text)) {
       const count = (await read($, clawdW)).count + 1
       await update($, clawdW, () => ({ count, isActive: true }))
+      await playSound($, 'win')
       $.clock.after(W_MS, async () => {
         if ((await read($, clawdW)).count === count) await update($, clawdW, () => ({ count, isActive: false }))
       })
@@ -1332,8 +1479,13 @@ export const register: Register = on => {
       await update($, turnRunning, () => false)
       const ran = runningTurn?.id === e.turnId ? (await $.clock.now()) - runningTurn.since : 0
       runningTurn = undefined
-      if (e.reason === 'error') await playMoment($, 'sad')
-      else if (e.reason === 'answer' && ran >= LONG_TURN_MS) await playMoment($, 'dancing')
+      if (e.reason === 'error') {
+        await playMoment($, 'sad')
+        await playSound($, 'sad')
+      } else if (e.reason === 'answer' && ran >= LONG_TURN_MS) {
+        await playMoment($, 'dancing')
+        await playSound($, 'done')
+      }
     }
     const result = await next(e)
     lastStamp = 0
@@ -1349,6 +1501,7 @@ export const register: Register = on => {
     })
     try {
       const result = await next(e)
+      // a failed step is common and often soon fixed, so it makes no sound
       if (result.isError) await playMoment($, 'sad')
       return result
     } finally {
@@ -1361,7 +1514,8 @@ export const register: Register = on => {
     if (e.props.plugin !== $.plugin.name || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
     const ui = $.ui.resolve(e)
     if (!('Svg' in ui)) return next(e)
-    const { layer, alt } = BACKDROPS[await moodOf($, await read($, turnRunning))]
+    const { layer: bare, alt } = BACKDROPS[await moodOf($, await read($, turnRunning))]
+    const layer = dress(bare, await wornArt($))
     await read($, fadeEnds)
     const t = await $.clock.now()
     if (shown === undefined) {
@@ -1432,7 +1586,8 @@ export const register: Register = on => {
 
     const mood = await moodOf($, e.props.isWorking)
     const look = LOOKS[mood]
-    const art = look.art ?? ALL_TRICKS[((await read($, clawdPress)).count - 1) % ALL_TRICKS.length] ?? CLAWD_IDLE
+    const worn = await read($, outfit)
+    const art = dress(look.art ?? ALL_TRICKS[((await read($, clawdPress)).count - 1) % ALL_TRICKS.length] ?? CLAWD_IDLE, await wornArt($))
 
     const clawd = (
       <Button key="clawd" plain label={`Clawd, ${look.says}`} onPress={() => pokeClawd($)}>
@@ -1466,6 +1621,12 @@ export const register: Register = on => {
         onPress={masterPrompt}
       />
     )
+    const hasSound = await read($, isSoundOn)
+    const sound = (
+      <Button key="sound" plain label={hasSound ? 'Mute Clawd' : 'Unmute Clawd'} onPress={() => toggleSound($)}>
+        <Text>{hasSound ? '🔊' : '🔇'}</Text>
+      </Button>
+    )
     const rings = [ring('ctx', 'Context', s.context), ring('5h', '5h', s.fiveHour), ring('7d', '7d', s.sevenDay)]
 
     if (e.surface !== 'desktop') {
@@ -1474,6 +1635,7 @@ export const register: Register = on => {
           {rings}
           {cache}
           {clawd}
+          {sound}
           {master}
         </Box>
       )
@@ -1481,18 +1643,31 @@ export const register: Register = on => {
 
     const { Client, Svg } = $.ui.resolve(e)
     const isGuideOpen = await read($, guideOpen)
+    const outfits = await wardrobe($)
+    const wearing = await wornArt($)
     return (
       <Box flexDirection="column" gap={1}>
         {isGuideOpen && (
           <Box key="guide" flexDirection="column" gap={1}>
             <Box flexDirection="row" alignItems="center" justifyContent="space-between">
-              <Text bold>Clawd's reactions</Text>
+              <Text bold>Clawd's outfits</Text>
               <Button key="close-guide" label="Close" onPress={() => update($, guideOpen, () => false)} />
             </Box>
             <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
+              {outfits.map(({ id, name, art }) => (
+                <Button key={`wear-${id}`} plain label={`Wear: ${name}`} onPress={() => wear($, id)}>
+                  <Box flexDirection="column" alignItems="center">
+                    <Svg source={dress(CLAWD_MODEL, art)} alt={`Clawd wearing: ${name}`} width={72} height={29} />
+                    <Text bold={id === worn} dimColor={id !== worn}>{`${id === worn ? '✓ ' : ''}${name}`}</Text>
+                  </Box>
+                </Button>
+              ))}
+            </Box>
+            <Text bold>Clawd's reactions</Text>
+            <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={1}>
               {REACTIONS.map(({ name, how, art }) => (
                 <Box key={`reaction-${name}`} flexDirection="row" alignItems="center" gap={1} width={44}>
-                  <Svg source={art} alt={`Clawd: ${name}`} width={72} height={29} />
+                  <Svg source={dress(art, wearing)} alt={`Clawd: ${name}`} width={72} height={29} />
                   <Box flexDirection="column" flexShrink={1}>
                     <Text bold>{name}</Text>
                     <Text dimColor>{how}</Text>
@@ -1516,6 +1691,7 @@ export const register: Register = on => {
               <Client key="over-clawd" module="./right-click.tsx" props={null} width="100%" height="100%" />
             </Box>
           </Box>
+          {sound}
           {master}
         </Box>
       </Box>

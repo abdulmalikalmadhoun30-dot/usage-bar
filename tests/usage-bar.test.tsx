@@ -31,9 +31,20 @@ function usage(over: Partial<SessionUsage> = {}): SessionUsage {
   }
 }
 
-function engine(on: On, u: SessionUsage) {
+function engine(on: On, u: SessionUsage, ownFile?: { name: string; art: string }) {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.usage', () => ({ value: u }))
+  on('fs.read', (_, e) => {
+    if (!ownFile || !/own.outfit\.json$/.test(e.path)) throw new Error('no such file')
+    return { value: JSON.stringify(ownFile) }
+  })
+  const kept = new Map<string, unknown>()
+  on('store.get', (_, e) => ({ value: kept.get(e.key) }))
+  on('store.set', (_, e) => {
+    kept.set(e.key, e.value)
+    return { value: undefined }
+  })
+  return kept
 }
 
 test('the bar shows context, 5h, 7d rings and a warm cache, on both surfaces', async ($, on) => {
@@ -379,7 +390,7 @@ test('Clawd dances when a long task is done, not a short or a stopped one, and i
   const turn = async (turnId: string, ms: number, reason: string) => {
     await $.turn.start({ text: 'go', turnId } as never)
     await clock.advance(ms)
-    await $.turn.complete({ text: 'done', turnId, reason } as never)
+    await $.turn.complete({ answer: 'done', turnId, reason } as never)
     const now = await mood()
     await clock.advance(9_000)
     expect(await mood()).toBe('Clawd, happy')
@@ -409,4 +420,109 @@ test('Clawd sweats when a ring reaches 90%, with the volcano behind him', async 
   expect((await ui.find({ type: 'Svg' }))?.props.alt).toMatch(/volcano/)
   await ui.unmount()
   await bar.unmount()
+})
+
+test('an outfit you pick is worn in the bar, the list and the backdrop, and kept for the next chat', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const kept = engine(on, usage())
+  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'look' } }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const scene = await $.ui.mount({
+    plugin: 'usage-bar',
+    component: 'Backdrop',
+    surface: 'desktop',
+    props: { scene: 'clawd-mood', plugin: 'usage-bar', glass: false, overrideColorScheme: 'dark' },
+  })
+  const GOLD = /#f5c542/
+  const bar = async () => String((await ui.findAll({ type: 'Svg' })).find(x => /^Clawd, /.test(String(x.props.alt)))?.props.source)
+  const behind = async () => String((await scene.find({ type: 'Svg' }))?.props.source)
+  expect(await bar()).not.toMatch(GOLD)
+  expect(await behind()).not.toMatch(GOLD)
+  expect(await bar()).not.toMatch(/worn/)
+  expect(await behind()).not.toMatch(/worn/)
+
+  await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: 'over-rings' })
+  await ui.press({ key: 'wear-crown' })
+  expect(await ui.find({ type: 'Text', text: /^✓ Crown$/ })).toBeTruthy()
+  expect(await bar()).toMatch(GOLD)
+  expect(await behind()).toMatch(GOLD)
+
+  expect(kept.get('outfit')).toBe('crown')
+
+  // another chat picks something else: this one follows at its next tick
+  kept.set('outfit', 'santa')
+  await clock.advance(31_000)
+  expect(await ui.find({ type: 'Text', text: /^✓ Santa hat$/ })).toBeTruthy()
+  // a value no version knows is nothing at all
+  kept.set('outfit', 'toaster')
+  await clock.advance(31_000)
+  expect(await ui.find({ type: 'Text', text: /^✓ Nothing$/ })).toBeTruthy()
+  await scene.unmount()
+  await ui.unmount()
+})
+
+test('Clawd makes his sounds at the right moments, and none once muted', async ($, on) => {
+  const clock = mock.clock(on, { now: T0 })
+  const kept = engine(on, usage())
+  const played: string[] = []
+  on('audio.play', (_, e) => {
+    played.push(JSON.stringify(e).match(/sounds\/(\w+)\.wav/)?.[1] ?? '?')
+    return { value: undefined } as never
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('tool.call', () => ({ isError: true, result: 'no', text: 'no' }) as never)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const heard = async () => {
+    await clock.advance(10)
+    return played.splice(0).join()
+  }
+  const turn = async (turnId: string, ms: number, reason: string) => {
+    await $.turn.start({ text: 'go', turnId } as never)
+    await clock.advance(ms)
+    await $.turn.complete({ answer: 'done', turnId, reason } as never)
+  }
+
+  for (const sound of ['trick', 'trick', 'trick', 'power']) {
+    await ui.press({ key: 'clawd' })
+    expect(await heard()).toBe(sound)
+  }
+  await $.prompt.submit({ text: 'w' } as never)
+  expect(await heard()).toBe('win')
+  await $.prompt.submit({ text: 'gn' } as never)
+  expect(await heard()).toBe('sleep')
+  await $.tool.call({ tool: 'Bash', command: 'bad' })
+  expect(await heard()).toBe('')
+  await turn('short', 5_000, 'answer')
+  expect(await heard()).toBe('')
+  await turn('long', 70_000, 'answer')
+  expect(await heard()).toBe('done')
+  await turn('broken', 5_000, 'error')
+  expect(await heard()).toBe('sad')
+
+  await ui.press({ key: 'sound' })
+  expect((await ui.find({ type: 'Button', key: 'sound' }))?.props.label).toBe('Unmute Clawd')
+  await ui.press({ key: 'clawd' })
+  expect(await heard()).toBe('')
+  expect(kept.get('isSoundOn')).toBe(false)
+  await ui.press({ key: 'sound' })
+  expect(await heard()).toBe('trick')
+  await ui.unmount()
+})
+
+test('an outfit of your own joins the list and is worn like the rest', async ($, on) => {
+  mock.clock(on, { now: T0 })
+  const kept = engine(on, usage(), { name: 'Mine', art: '<circle cx="5" cy="0" r="1" fill="#123456"/>' })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.pointer({ type: 'down', button: 'right', x: 1, y: 0, in: 'over-rings' })
+  await ui.press({ key: 'wear-own' })
+  expect(await ui.find({ type: 'Text', text: /^✓ Mine$/ })).toBeTruthy()
+  expect(kept.get('outfit')).toBe('own')
+  const bar = (await ui.findAll({ type: 'Svg' })).find(x => /^Clawd, /.test(String(x.props.alt)))
+  expect(String(bar?.props.source)).toMatch(/#123456/)
+  await ui.unmount()
 })

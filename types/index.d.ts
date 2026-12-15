@@ -1,3 +1,9 @@
+/** What Clawd can wear. */
+export type Outfit = 'none' | 'crown' | 'shades' | 'wizard' | 'santa' | 'cowboy' | 'pirate' | 'headphones' | 'own'
+
+/** An outfit of your own, from `own/outfit.json` in the mod's folder: SVG on his 11 x 7 grid. */
+export type OwnOutfit = { name: string; art: string }
+
 export type Snapshot = {
   /** Context window fill, 0 to 100; null before the first response. */
   context: number | null
@@ -19,6 +25,12 @@ declare module 'claude-code' {
       clawdPress: { count: number; isActive: boolean }
       /** Whether the list of Clawd's reactions is open. */
       guideOpen: boolean
+      /** What Clawd wears. */
+      outfit: Outfit
+      /** The outfit only you have, if you made one. */
+      ownOutfit: OwnOutfit | null
+      /** Whether Clawd's sounds play. */
+      isSoundOn: boolean
       /** Whether a tool has run long enough that Clawd sits back and waits. */
       clawdWaiting: boolean
       /** The short reaction playing, if any, and how many have played. */

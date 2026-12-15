@@ -24,9 +24,21 @@ A mod for Claude Code that puts a small bar above the prompt: how much you have 
 | A step or a reply fails | is sad, under his own raincloud |
 | Any ring reaches 90% | sweats (when nothing else is going on) |
 
-In the desktop app, right-click the bar to see all of his reactions and how to get each one. Right-click again, or press Close, to put the list away.
+In the desktop app, right-click the bar to dress him and to see all of his reactions and how to get each one. Right-click again, or press Close, to put the list away.
 
 He also powers up while Master prompt is rewriting your draft. Words like "sleep" and "w" are still sent to Claude as normal messages.
+
+## Outfits
+
+Right-click the bar in the desktop app and pick one: a crown, sunglasses, a wizard hat, a Santa hat, a cowboy hat, a pirate hat or headphones. He wears it in his reactions and in the backdrops (asleep in the bar, he keeps his nightcap on). Your pick is kept for every chat; chats that are already open follow within 30 seconds.
+
+To give him one only you have, put `own/outfit.json` in the mod's folder: `{ "name": "...", "art": "..." }`, the art being SVG shapes on a grid where his head spans x 1 to 10 and starts at y 0.
+
+## Sounds
+
+Clawd makes a small sound when you press him, when he powers up, when you send "w" or "gn", when a task that took over a minute finishes, and when a whole reply fails. Press the speaker in the bar to mute him in every chat. They play on a Mac; a Linux or Windows terminal stays quiet.
+
+The sounds are made from scratch by `tools/make-sounds.py`.
 
 ## Backdrops
 
